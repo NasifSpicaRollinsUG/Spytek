@@ -32,7 +32,7 @@ await fs.mkdir(AUTH_DIR, { recursive: true });
 
 function requireAdmin(req, res, next) {
   if (!ADMIN_TOKEN) return res.status(503).json({ error: 'ADMIN_TOKEN is not configured.' });
-  const supplied = req.get('authorization')?.replace(/^Bearer\\s+/i, '');
+  const supplied = req.get('authorization')?.replace(/^Bearer\s+/i, '');
   if (!supplied || supplied !== ADMIN_TOKEN) return res.status(401).json({ error: 'Unauthorized' });
   next();
 }
