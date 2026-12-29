@@ -22,7 +22,7 @@ const emptyStore = () => ({
   mineMonitoring: { totals: {}, events: [] },
   botSettings: {
     groupsEnabled: true,
-    privateEnabled: false,
+    privateEnabled: true,
     groupOverrides: {},
     aiMode: 'auto',
     identityMode: 'boss',
