@@ -155,6 +155,61 @@ async function startWhatsApp() {
 
 app.get('/health', (_req, res) => res.json({ ok: true, app: 'Spytek' }));
 
+app.get('/connect', (_req, res) => res.type('html').send(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spytek WhatsApp connection</title>
+<style>
+body{font:16px system-ui,sans-serif;max-width:520px;margin:40px auto;padding:0 18px;color:#17202a}
+input,button{box-sizing:border-box;width:100%;padding:13px;margin:8px 0;border:1px solid #bbb;border-radius:9px;font:inherit}
+button{background:#075e54;color:white;border:0;font-weight:600}
+#code{font:700 30px ui-monospace,monospace;letter-spacing:4px;text-align:center;padding:18px;background:#f1f5f4;border-radius:10px}
+#message{white-space:pre-wrap;color:#394b59}
+</style>
+</head>
+<body>
+<h2>Connect Spytek to WhatsApp</h2>
+<p>Enter your Render admin token. It is sent only to this Spytek server over HTTPS and is not saved by this page.</p>
+<form id="form">
+<input id="token" type="password" autocomplete="off" placeholder="Render admin token" required>
+<button type="submit">Check connection</button>
+</form>
+<p id="message">Waiting for authorization.</p>
+<div id="code" hidden></div>
+<p id="steps" hidden>On your phone, open WhatsApp → Settings → Linked devices → Link a device → Link with phone number instead. Enter the code above.</p>
+<script>
+const form=document.getElementById('form');
+const tokenInput=document.getElementById('token');
+const message=document.getElementById('message');
+const codeBox=document.getElementById('code');
+const steps=document.getElementById('steps');
+let timer;
+async function refresh(){
+  const token=tokenInput.value.trim();
+  if(!token)return;
+  try{
+    const response=await fetch('/status',{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok){message.textContent=response.status===401?'Admin token is incorrect. Check it in Render.':'Status unavailable: '+(data.error||response.status);return;}
+    message.textContent='WhatsApp status: '+data.whatsapp;
+    if(data.pairingCode){codeBox.hidden=false;codeBox.textContent=data.pairingCode;steps.hidden=false;}
+    else if(data.whatsapp==='connected'){codeBox.hidden=true;steps.hidden=true;message.textContent='Spytek is connected to WhatsApp.';}
+    else{codeBox.hidden=true;steps.hidden=true;message.textContent+=' — waiting for the pairing code. This page checks automatically.';}
+    if(data.lastError)message.textContent+='\n'+data.lastError;
+  }catch(error){message.textContent='Could not reach Spytek. Please retry.';}
+}
+form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  clearInterval(timer);
+  await refresh();
+  timer=setInterval(refresh,4000);
+});
+</script>
+</body>
+</html>`));
+
 app.get('/status', requireAdmin, (_req, res) => res.json({
   app: 'Spytek',
   whatsapp: connected ? 'connected' : connecting ? 'connecting' : 'disconnected',
