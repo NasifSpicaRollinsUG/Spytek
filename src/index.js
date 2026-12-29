@@ -644,6 +644,12 @@ async function startWhatsApp() {
         void queueCloudMemoryMessage(createIncomingMessageArchiveRecord(message))
           .catch((archiveError) => console.warn('Incoming cloud archive queue failed:', archiveError.message));
         try {
+          // Explicitly acknowledge incoming messages so WhatsApp can show blue read ticks.
+          if (message.key?.id && typeof currentSock.readMessages === 'function') {
+            await currentSock.readMessages([message.key]).catch((receiptError) => {
+              console.warn('WhatsApp read receipt failed:', receiptError.message);
+            });
+          }
           const ownerNumber = String(process.env.OWNER_PHONE_NUMBER || '').replace(/\D/g, '');
           const ownerChatJid = findOwnerPrivateChatJid(message, ownerNumber);
           if (ownerChatJid) {
