@@ -230,14 +230,18 @@ app.listen(PORT, '0.0.0.0', async () => {
         const savedCooldown = JSON.parse(await fs.readFile(PAIRING_COOLDOWN_FILE, 'utf8'));
         pairingRateLimitedUntil = Math.max(pairingRateLimitedUntil, Number(savedCooldown.until) || 0);
       } catch {}
-      if (Date.now() < pairingRateLimitedUntil) {
-        lastError = 'WhatsApp pairing cooldown is active. Spytek will not request another code until it expires.';
-        logger.warn({ retryAfter: new Date(pairingRateLimitedUntil).toISOString() }, 'Skipping automatic pairing during saved cooldown');
-        return;
-      }
       // Initial pairing number is supplied through Render environment variables,
       // never stored in the repository or printed to logs.
       pairingNumber = WHATSAPP_PHONE_NUMBER;
+      if (Date.now() < pairingRateLimitedUntil) {
+        lastError = 'WhatsApp pairing cooldown is active. Spytek will wait before requesting another code.';
+        const delay = pairingRateLimitedUntil - Date.now();
+        logger.warn({ retryAfter: new Date(pairingRateLimitedUntil).toISOString() }, 'Skipping automatic pairing during saved cooldown');
+        reconnectTimer = setTimeout(() => {
+          if (!connected && !connecting) startWhatsApp().catch((err) => { lastError = err.message; });
+        }, delay);
+        return;
+      }
       await startWhatsApp();
     }
   } catch (error) {
