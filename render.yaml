@@ -2,23 +2,19 @@ services:
   - type: web
     name: spytek
     runtime: node
-    plan: starter
+    plan: free
     region: singapore
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /health
-    disk:
-      name: spytek-session
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: 20
       - key: DATA_DIR
-        value: /var/data
+        value: ./data
       - key: OPENAI_MODEL
         value: gpt-4.1-mini
       - key: ADMIN_TOKEN
-        generateValue: true
+        sync: false
       - key: OPENAI_API_KEY
         sync: false
