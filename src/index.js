@@ -1,6 +1,6 @@
 import express from 'express';
 import pino from 'pino';
-import makeWASocket, { DisconnectReason, useMultiFileAuthState } from '@whiskeysockets/baileys';
+import makeWASocket, { DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from '@whiskeysockets/baileys';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -75,8 +75,19 @@ async function startWhatsApp() {
   lastError = null;
   try {
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    let waVersion;
+    try {
+      const latest = await fetchLatestBaileysVersion();
+      waVersion = latest.version;
+      logger.info({ waVersion, isLatest: latest.isLatest }, 'Using current WhatsApp Web protocol version');
+    } catch (error) {
+      logger.warn({ err: error }, 'Could not fetch current WhatsApp Web version; using Baileys default');
+    }
     sock = makeWASocket({
       auth: state,
+      ...(waVersion ? { version: waVersion } : {}),
+      // Use an explicit Ubuntu/Chrome browser identity for headless Linux hosting.
+      browser: ['Ubuntu', 'Chrome', '122.0.0'],
       logger: logger.child({ module: 'baileys' }),
       markOnlineOnConnect: false,
       syncFullHistory: false,
