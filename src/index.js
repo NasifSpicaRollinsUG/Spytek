@@ -13,6 +13,7 @@ const DATA_DIR = process.env.DATA_DIR || './data';
 const AUTH_DIR = path.join(DATA_DIR, 'spytek-auth');
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN;
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+const WHATSAPP_PHONE_NUMBER = String(process.env.WHATSAPP_PHONE_NUMBER || '').replace(/\\D/g, '');
 const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4.1-mini';
 const INSTRUCTIONS = process.env.SPYTEK_INSTRUCTIONS ||
   'You are Spytek, a helpful, clear, friendly AI assistant. Keep WhatsApp replies concise unless the user asks for detail.';
@@ -187,7 +188,14 @@ app.listen(PORT, '0.0.0.0', async () => {
   // waits for /pair so the initial pairing code can be requested.
   try {
     const { state } = await useMultiFileAuthState(AUTH_DIR);
-    if (state.creds.registered) await startWhatsApp();
+    if (state.creds.registered) {
+      await startWhatsApp();
+    } else if (/^\\d{8,15}$/.test(WHATSAPP_PHONE_NUMBER)) {
+      // Initial pairing number is supplied through Render environment variables,
+      // never stored in the repository or printed to logs.
+      pairingNumber = WHATSAPP_PHONE_NUMBER;
+      await startWhatsApp();
+    }
   } catch (error) {
     lastError = error.message;
     logger.error({ err: error }, 'Could not restore WhatsApp session');
