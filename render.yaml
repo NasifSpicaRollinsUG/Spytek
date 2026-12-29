@@ -17,7 +17,7 @@ services:
       - key: DATA_DIR
         value: /var/data
       - key: OPENAI_MODEL
-        value: gpt-6.3-astra
+        value: gpt-4.1-mini
       - key: ADMIN_TOKEN
         generateValue: true
       - key: OPENAI_API_KEY
