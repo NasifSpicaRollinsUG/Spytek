@@ -26,7 +26,10 @@ let lastError = null;
 let pairingCode = null;
 let pairingNumber = null;
 let pairingRequested = false;
+let pairingRateLimitedUntil = 0;
 let reconnectTimer;
+const PAIRING_COOLDOWN_FILE = path.join(AUTH_DIR, 'pairing-rate-limit.json');
+const PAIRING_COOLDOWN_MS = 30 * 60 * 1000;
 const conversations = new Map();
 
 await fs.mkdir(AUTH_DIR, { recursive: true });
@@ -98,15 +101,28 @@ async function startWhatsApp() {
       // Baileys emits qr as a readiness signal in pairing-code mode.
       // Never expose or render the QR payload.
       if (qr && pairingNumber && !pairingRequested && !state.creds.registered) {
+        if (Date.now() < pairingRateLimitedUntil) {
+          lastError = 'WhatsApp temporarily rate-limited pairing. Wait for the cooldown to expire before requesting another code.';
+          logger.warn({ retryAfter: new Date(pairingRateLimitedUntil).toISOString() }, 'Pairing request skipped during WhatsApp cooldown');
+          return;
+        }
         pairingRequested = true;
         try {
           pairingCode = await sock.requestPairingCode(pairingNumber);
           logger.info({ pairingCode }, 'WHATSAPP PAIRING CODE — enter this in WhatsApp Linked devices. Treat this code as a temporary login credential.');
         } catch (error) {
-          pairingRequested = false;
-          lastError = error.message;
           pairingCode = null;
-          logger.error({ err: error }, 'Could not generate WhatsApp pairing code');
+          const isRateLimited = /rate-overlimit/i.test(error?.message || '') || error?.data === 429 || error?.output?.statusCode === 429;
+          if (isRateLimited) {
+            pairingRateLimitedUntil = Date.now() + PAIRING_COOLDOWN_MS;
+            lastError = 'WhatsApp rate-limited pairing requests. Spytek is pausing retries for 30 minutes.';
+            await fs.writeFile(PAIRING_COOLDOWN_FILE, JSON.stringify({ until: pairingRateLimitedUntil }), 'utf8').catch(() => {});
+            logger.error({ retryAfter: new Date(pairingRateLimitedUntil).toISOString() }, 'WhatsApp rate-limited pairing; automatic requests paused for 30 minutes');
+          } else {
+            pairingRequested = false;
+            lastError = error.message;
+            logger.error({ err: error }, 'Could not generate WhatsApp pairing code');
+          }
         }
       }
       if (connection === 'open') {
@@ -129,6 +145,10 @@ async function startWhatsApp() {
           pairingNumber = null;
           pairingRequested = false;
           lastError = 'WhatsApp logged out. Clear the saved session before pairing again.';
+        } else if (Date.now() < pairingRateLimitedUntil) {
+          connecting = false;
+          pairingRequested = true;
+          logger.warn({ retryAfter: new Date(pairingRateLimitedUntil).toISOString() }, 'Not reconnecting during WhatsApp pairing cooldown');
         } else {
           // 515/restart-required is part of Baileys' pairing/reconnect flow.
           pairingRequested = false;
@@ -202,6 +222,15 @@ app.listen(PORT, '0.0.0.0', async () => {
     if (state.creds.registered) {
       await startWhatsApp();
     } else if (/^\d{8,15}$/.test(WHATSAPP_PHONE_NUMBER)) {
+      try {
+        const savedCooldown = JSON.parse(await fs.readFile(PAIRING_COOLDOWN_FILE, 'utf8'));
+        pairingRateLimitedUntil = Number(savedCooldown.until) || 0;
+      } catch {}
+      if (Date.now() < pairingRateLimitedUntil) {
+        lastError = 'WhatsApp pairing cooldown is active. Spytek will not request another code until it expires.';
+        logger.warn({ retryAfter: new Date(pairingRateLimitedUntil).toISOString() }, 'Skipping automatic pairing during saved cooldown');
+        return;
+      }
       // Initial pairing number is supplied through Render environment variables,
       // never stored in the repository or printed to logs.
       pairingNumber = WHATSAPP_PHONE_NUMBER;
