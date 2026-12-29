@@ -85,7 +85,7 @@ async function startWhatsApp() {
     sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
       // Baileys emits qr as a readiness signal in pairing-code mode.
       // Never expose or render the QR payload.
-      if (qr && pairingNumber && !pairingRequested && !sock.authState.creds.registered) {
+      if (qr && pairingNumber && !pairingRequested && !state.creds.registered) {
         pairingRequested = true;
         try {
           pairingCode = await sock.requestPairingCode(pairingNumber);
