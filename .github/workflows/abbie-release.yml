@@ -1,0 +1,183 @@
+name: Abbie signed release and in-app updates
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android-companion/**"
+      - ".github/workflows/abbie-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: abbie-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Require the existing Abbie release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "::error::KEYSTORE_BASE64 is not configured"; exit 1; }
+          test -n "$KEYSTORE_PASSWORD" || { echo "::error::KEYSTORE_PASSWORD is not configured"; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "::error::KEY_ALIAS is not configured"; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "::error::KEY_PASSWORD is not configured"; exit 1; }
+
+      - name: Read Abbie version
+        id: version
+        working-directory: android-companion
+        run: |
+          VERSION="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)"
+          test -n "$VERSION" || { echo "::error::Could not read versionName"; exit 1; }
+          test -n "$VERSION_CODE" || { echo "::error::Could not read versionCode"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=abbie-v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure this is a newer, unpublished release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          VERSION_CODE="${{ steps.version.outputs.version_code }}"
+          RELEASE_STATUS="$(curl -sS -o /tmp/abbie-release-check.json -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/$TAG")"
+          if [ "$RELEASE_STATUS" = "200" ]; then
+            echo "::error::Release $TAG already exists. Increase versionName and versionCode before publishing."
+            exit 1
+          elif [ "$RELEASE_STATUS" != "404" ]; then
+            echo "::error::Could not safely verify release tag $TAG (GitHub API HTTP $RELEASE_STATUS)."
+            cat /tmp/abbie-release-check.json
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Git tag $TAG already exists. Choose a new versionName and versionCode."
+            exit 1
+          fi
+          LATEST="$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/${{ github.repository }}/releases/latest)"
+          MANIFEST_URL="$(printf '%s' "$LATEST" | jq -r '.assets[]? | select(.name == "abbie-update.json") | .url' | head -n 1)"
+          if [ -n "$MANIFEST_URL" ] && [ "$MANIFEST_URL" != "null" ]; then
+            LATEST_CODE="$(curl -fsSL \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/octet-stream" \
+              "$MANIFEST_URL" | jq -r '.versionCode // 0')"
+            if [ "$VERSION_CODE" -le "$LATEST_CODE" ]; then
+              echo "::error::versionCode $VERSION_CODE must be greater than the latest published versionCode $LATEST_CODE."
+              exit 1
+            fi
+          fi
+
+      - name: Run unit tests, release lint, and build signed APK
+        working-directory: android-companion
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          gradle --no-daemon --warning-mode all test lintRelease assembleRelease
+
+      - name: Verify APK signing continuity and create update manifest
+        id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          TAG: ${{ steps.version.outputs.tag }}
+        working-directory: android-companion
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK" || { echo "::error::Release APK was not produced"; exit 1; }
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER" || { echo "::error::Android apksigner was not found"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+
+          BASELINE_TAG="$(gh release view --json tagName --jq .tagName)"
+          BASELINE_DIR="$(mktemp -d)"
+          gh release download "$BASELINE_TAG" --pattern abbie-release.apk --dir "$BASELINE_DIR"
+          BASELINE_APK="$BASELINE_DIR/abbie-release.apk"
+          test -s "$BASELINE_APK" || { echo "::error::Could not download the last published Abbie APK for certificate comparison"; exit 1; }
+
+          # apksigner output differs across build-tools versions. Match the
+          # certificate digest label independent of the "Signer #1" / "V2 Signer"
+          # prefix, while still requiring a real 64-hex-character SHA-256 digest.
+          extract_cert_sha256() {
+            "$APKSIGNER" verify --print-certs "$1" 2>&1 |
+              sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*/\1/p' |
+              head -n 1 |
+              tr '[:upper:]' '[:lower:]'
+          }
+          BASELINE_CERT="$(extract_cert_sha256 "$BASELINE_APK")"
+          NEW_CERT="$(extract_cert_sha256 "$APK")"
+          test -n "$BASELINE_CERT" || { echo "::error::Could not read the published Abbie signing certificate"; exit 1; }
+          test -n "$NEW_CERT" || { echo "::error::Could not read the new Abbie signing certificate"; exit 1; }
+          if [ "$BASELINE_CERT" != "$NEW_CERT" ]; then
+            echo "::error::Signing certificate mismatch. Refusing to publish an APK that cannot update the installed Abbie app."
+            echo "Published certificate SHA-256: $BASELINE_CERT"
+            echo "New APK certificate SHA-256: $NEW_CERT"
+            exit 1
+          fi
+          echo "Signing certificate matches published $BASELINE_TAG: $NEW_CERT"
+
+          mkdir -p release
+          cp "$APK" release/abbie-release.apk
+          cd release
+          sha256sum abbie-release.apk | awk '{print $1}' > abbie-release.apk.sha256
+          CHECKSUM="$(cat abbie-release.apk.sha256)"
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/$TAG/abbie-release.apk"
+          cat > release-notes.md <<'EOF'
+          Abbie 1.3.0 includes the December 22, 2026 improvements:
+          - Restored the original working emoji-style battery gauge and pointer indicators.
+          - Removed the living character, 3D animation system, animation assets, and obsolete animation tests and build dependencies from the Battery tab.
+          - Preserved battery telemetry, calibration, gauge pointer behavior, alerts, and battery history.
+          - Added Week 1, Week 2, Week 3, and Week 4 review controls to the Activity mobile-data graph.
+          - Added independent weekly views to the Spi_tech received, sent, and errors graph.
+          - Made Week 4 include all remaining calendar dates through the actual month-end for 28-, 29-, 30-, and 31-day months.
+          - Retained the existing usage-history sources and month-specific calendar boundaries.
+          EOF
+          NOTES="$(cat release-notes.md)"
+          jq -n --arg version "$VERSION" --argjson versionCode "$VERSION_CODE" --arg downloadUrl "$DOWNLOAD_URL" --arg sha256 "$CHECKSUM" --arg notes "$NOTES" '{version:$version,versionCode:$versionCode,downloadUrl:$downloadUrl,sha256:$sha256,notes:$notes}' > abbie-update.json
+          echo "checksum=$CHECKSUM" >> "$GITHUB_OUTPUT"
+
+      - name: Publish signed Abbie release and in-app update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        working-directory: android-companion/release
+        run: |
+          gh release create "$TAG" \
+            abbie-release.apk#abbie-release.apk \
+            abbie-release.apk.sha256#abbie-release.apk.sha256 \
+            abbie-update.json#abbie-update.json \
+            --title "Abbie $VERSION" \
+            --notes-file release-notes.md

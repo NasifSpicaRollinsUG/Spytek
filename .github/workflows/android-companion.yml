@@ -1,0 +1,37 @@
+name: Abbie Android validation
+# Validation-only: test and lint tasks; intentionally no assemble, bundle, signing, or upload steps.
+on:
+  pull_request:
+    branches: [main, restore/battery-original-emoji-style, fix/abbie-alive-device-notifications, feat/abbie-live-phone-087, feat/abbie-heart-tech-visual-090]
+    paths:
+      - "android-companion/**"
+      - ".github/workflows/android-companion.yml"
+      - ".github/workflows/abbie-release.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: abbie-android-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  abbie-android-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.6.0"
+      - name: Run Abbie unit tests and release lint (no APK tasks)
+        working-directory: android-companion
+        run: gradle --no-daemon --warning-mode all test lintRelease
+      - name: Confirm Android lint report
+        working-directory: android-companion
+        run: |
+          REPORT="$(find app/build/reports -type f -name 'lint-results-release.*' -print -quit)"
+          test -n "$REPORT"
+          echo "Android lint report generated at $REPORT. No APK was assembled or published."

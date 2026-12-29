@@ -1,0 +1,92 @@
+name: Node.js checks
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'feature/**', 'improve/**']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      NODE_OPTIONS: --throw-deprecation
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: init.defaultBranch
+      GIT_CONFIG_VALUE_0: main
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Activate pinned Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@1.22.22 --activate
+      - name: Install dependencies
+        run: |
+          if [[ "${GITHUB_HEAD_REF}" == "test/baileys-7.1.1-compatibility" ]]; then
+            echo "Experimental branch: resolve Baileys 7.1.1 dependency graph."
+            yarn install --non-interactive --no-progress
+          else
+            yarn install --frozen-lockfile --non-interactive --no-progress
+          fi
+      - name: Audit dependencies
+        run: node scripts/audit-dependencies.js
+      - name: Check JavaScript syntax
+        run: |
+          find src test tests scripts -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Run tests
+        run: yarn test
+
+  postgres-store-concurrency:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: spi_tech_test
+          POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d spi_tech_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/spi_tech_test
+      DATABASE_SSL: "false"
+      NODE_OPTIONS: --throw-deprecation
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: init.defaultBranch
+      GIT_CONFIG_VALUE_0: main
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Activate pinned Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@1.22.22 --activate
+      - name: Install dependencies
+        run: |
+          if [[ "${GITHUB_HEAD_REF}" == "test/baileys-6.7.23-compatibility" ]]; then
+            echo "Experimental branch: resolve Baileys 6.7.23 dependency graph."
+            yarn install --non-interactive --no-progress
+          else
+            yarn install --frozen-lockfile --non-interactive --no-progress
+          fi
+      - name: Audit dependencies
+        run: node scripts/audit-dependencies.js
+      - name: Verify cross-instance PostgreSQL updates
+        run: yarn test:db
+      - name: Verify device replay protection across restart
+        run: yarn test:device

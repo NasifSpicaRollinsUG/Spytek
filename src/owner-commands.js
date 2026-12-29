@@ -1,0 +1,860 @@
+import {
+  getBotSettings, updateBotSettings, isGroupEnabled,
+  getGroup, getGroupStyle, getGroupProfile,
+  getBans, addBan, removeBan, resetGroupData, setGroupTone,
+  clearLearnedStyle
+} from './store.js';
+import { warnMember, removeMember, getWarningCount } from './moderation.js';
+import { getGroupRules, getPendingRuleSuggestions, addApprovedGroupRule, importGroupRulebook, approveRuleSuggestion, rejectRuleSuggestion, removeGroupRule } from './group-rules.js';
+import { fetchTopUgandaNews, createUgandaNewsBriefing, formatUgandaNewsStatus } from './world-news.js';
+import { addVaultRecord, listVaultRecords, removeVaultRecord, createVaultAccessKey, revokeVaultAccessKey } from './personal-vault.js';
+import { getAbbieCharacterProfile, setAbbieCharacterProfileField, resetAbbieCharacterProfile, formatAbbieCharacterProfile } from './abbie-profile-store.js';
+import { getCommandGuide } from './command-guide.js';
+import { saveOwnerTeachingLesson, listOwnerTeachingLessons, getOwnerTeachingLesson, removeOwnerTeachingLesson, clearOwnerTeachingLessons } from './owner-teaching.js';
+
+
+const digits = (value) => { let number = String(value || '').replace(/\D/g, ''); if (number.startsWith('2560')) number = '256' + number.slice(4); else if (number.startsWith('0') && number.length === 10) number = '256' + number.slice(1); return number; };
+const phoneJid = (value) => {
+  let number = digits(value);
+  if (number.startsWith('2560')) number = '256' + number.slice(4);
+  if (number.length < 7 || number.length > 15) return null;
+  return number + '@s.whatsapp.net';
+};
+
+// Phone numbers may be entered as one token or split into international groups,
+// e.g. "+256 749 341328". Consume only leading phone-shaped tokens so a
+// warning reason remains intact.
+export function parsePhoneAndReason(params = []) {
+  let index = 0;
+  const phoneParts = [];
+  while (index < params.length && /^\+?[\d().-]+$/.test(String(params[index]))) {
+    phoneParts.push(String(params[index]));
+    index += 1;
+  }
+  const number = phoneParts.join('');
+  return {
+    number: phoneJid(number) ? number : null,
+    reason: params.slice(index).join(' ').trim()
+  };
+}
+
+const normalizeJid = (value) => String(value || '').toLowerCase().replace(/:\d+(?=@)/, '');
+const sameIdentity = (participant, sock) => {
+  const botIds = new Set([sock.user?.id, sock.user?.lid, phoneJid(sock.user?.phoneNumber)].filter(Boolean).map(normalizeJid));
+  return [participant?.id, participant?.jid, participant?.lid, phoneJid(participant?.phoneNumber)]
+    .filter(Boolean).some(value => botIds.has(normalizeJid(value)));
+};
+const sameNumber = (a, b) => {
+  const left = digits(a);
+  const right = digits(b);
+  return Boolean(left && right && left === right);
+};
+const jidKind = (value) => {
+  if (typeof value !== 'string') return 'absent';
+  if (value.endsWith('@lid')) return 'lid';
+  if (value.endsWith('@s.whatsapp.net')) return 'phone';
+  if (value.endsWith('@g.us')) return 'group';
+  return 'other';
+};
+const send = async (sock, chat, text) => {
+  try {
+    const result = await sock.sendMessage(chat, { text });
+    console.info('[OWNER_SEND_DIAG]', JSON.stringify({
+      target: jidKind(chat),
+      acceptedTarget: jidKind(result?.key?.remoteJid),
+      accepted: Boolean(result?.key?.id)
+    }));
+    return result;
+  } catch (error) {
+    console.warn('[OWNER_SEND_DIAG]', JSON.stringify({ target: jidKind(chat), accepted: false, error: error?.name || 'SendError' }));
+    throw error;
+  }
+};
+
+const pendingRulebookImports = new Map();
+const RULEBOOK_IMPORT_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Resolve only read-only owner information requests from a private voice
+ * transcript. State-changing controls still require their explicit text
+ * command or the existing dedicated voice-moderation confirmation flow.
+ */
+export function parseVoiceInfoCommand(transcript) {
+  let value = String(transcript || '').trim().replace(/[.!?]+$/g, '').trim();
+  if (!value) return null;
+  value = value.replace(/^(?:(?:please|can you|could you|would you)\s+)?(?:show me|tell me|give me|read out|what is|what's|whats|check)\s+/i, '').trim();
+  value = value.replace(/^(?:the|my|your)\s+/i, '').trim();
+  const normalized = value.toLowerCase();
+
+  if (/^(help|commands|menu|owner help|control panel)$/.test(normalized)) return 'help';
+  if (/^(status|bot status|system status|current status)$/.test(normalized)) return 'status';
+  if (/^(groups|list groups|my groups|which groups)$/.test(normalized)) return 'groups';
+  if (/^(features|capabilities|what can you do|available features)$/.test(normalized)) return 'features';
+  if (/^(ai status|ai mode|which ai|which ai model)$/.test(normalized)) return 'ai status';
+
+  const groupMatch = value.match(/^(?:group\s+)?(.+?)\s+(status|memory|learned|rules|pending)$/i);
+  if (groupMatch) return `group ${groupMatch[1].trim()} ${groupMatch[2].toLowerCase()}`;
+
+  const groupInfoMatch = value.match(/^(?:group info|groupinfo)\s+(.+)$/i);
+  if (groupInfoMatch) return `groupinfo ${groupInfoMatch[1].trim()}`;
+
+  const memoryMatch = value.match(/^(?:group )?memory\s+(?:for |of )?(.+)$/i);
+  if (memoryMatch) return `memory ${memoryMatch[1].trim()}`;
+
+  const learnedMatch = value.match(/^(?:group )?learned(?: words)?\s+(?:for |of )?(.+)$/i);
+  if (learnedMatch) return `learned ${learnedMatch[1].trim()}`;
+
+  const rulesMatch = value.match(/^(?:what are )?(?:the )?rules\s+(?:for |in |of )(.+)$/i);
+  if (rulesMatch) {
+    const groupName = rulesMatch[1].trim().replace(/^group\s+/i, '');
+    return `group ${groupName} rules`;
+  }
+
+  return null;
+}
+
+export function parseRulebookImportCommand(commandText) {
+  const match = String(commandText || '').trim().match(/^group\s+(.+?)\s+import-rules(?:\s*\r?\n([\s\S]+))?$/i);
+  return match ? { groupName: match[1].trim(), rulebook: match[2] || null } : null;
+}
+
+async function listGroups(sock) {
+  return await sock.groupFetchAllParticipating();
+}
+function normalizeGroupName(value) {
+  return String(value || '').normalize('NFKC').toLocaleLowerCase()
+    .replace(/[’']/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim().replace(/\s+/g, ' ');
+}
+
+export function findGroup(groups, name) {
+  const needle = normalizeGroupName(name);
+  if (!needle) return null;
+  const entries = Object.entries(groups);
+  const exact = entries.filter(([, group]) => normalizeGroupName(group.subject) === needle);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const partial = entries.filter(([, group]) => {
+    const subject = normalizeGroupName(group.subject);
+    return subject.includes(needle) || needle.includes(subject);
+  });
+  return partial.length === 1 ? partial[0] : null;
+}
+
+async function resolveGroup(sock, name, chat) {
+  let groups;
+  try { groups = await listGroups(sock); }
+  catch (error) {
+    console.error('Owner command could not fetch WhatsApp groups:', error.message);
+    await send(sock, chat, 'I could not load your groups right now. Please try again.');
+    return null;
+  }
+  const match = findGroup(groups, name);
+  if (!match) {
+    const needle = normalizeGroupName(name);
+    const close = Object.values(groups).filter(g => {
+      const subject = normalizeGroupName(g.subject);
+      return subject.includes(needle) || needle.includes(subject);
+    });
+    await send(sock, chat, close.length
+      ? 'That group name is not exact. Use !groups to copy its exact name.'
+      : 'I could not find that group. Use !groups to see the names.');
+    return null;
+  }
+  return { id: match[0], group: match[1], groups };
+}
+function formatGroupMenu(name, prefix) {
+  return `Group: ${name}
+${prefix}group ${name} status
+${prefix}group ${name} on|off
+${prefix}group ${name} tone adaptive|funny|calm|direct
+${prefix}group ${name} memory
+${prefix}group ${name} learned
+${prefix}group ${name} rules
+${prefix}group ${name} import-rules (paste the full rulebook on the next line)
+${prefix}group ${name} pending
+${prefix}group ${name} rule add <text>
+${prefix}group ${name} approve <id>
+${prefix}group ${name} reject <id>
+${prefix}group ${name} rule remove <id>
+${prefix}group ${name} warnings 2567XXXXXXXX
+${prefix}group ${name} warn 2567XXXXXXXX [reason]
+${prefix}group ${name} kick 2567XXXXXXXX
+${prefix}group ${name} ban 2567XXXXXXXX
+${prefix}group ${name} unban 2567XXXXXXXX
+${prefix}group ${name} reset confirm`;
+}
+async function groupMemory(groupId) {
+  const [data, words, bans] = await Promise.all([
+    getGroup(groupId), getGroupStyle(groupId), getBans(groupId)
+  ]);
+  const warningCount = Object.values(data.warnings || {}).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
+  const learnedCount = Object.keys(data.learnedWords || {}).length;
+  const memoryCount = Array.isArray(data.memoryFacts) ? data.memoryFacts.length : 0;
+  const ruleCount = Array.isArray(data.rules) ? data.rules.length : 0;
+  const pendingRuleCount = Array.isArray(data.pendingRuleSuggestions) ? data.pendingRuleSuggestions.length : 0;
+  return `Stored group information:
+Tone: ${data.profile?.tone || 'adaptive'}
+Learned vocabulary: ${learnedCount} words
+Warnings recorded: ${warningCount}
+Bot-managed bans: ${Object.keys(bans).length}
+Admin-saved long-term notes: ${memoryCount}
+Approved group rules: ${ruleCount}
+Pending rule suggestions: ${pendingRuleCount}
+Top words: ${words.join(', ') || 'none'}
+Raw chat transcripts are not stored.`;
+}
+async function memberForNumber(sock, groupId, number) {
+  const wanted = digits(number);
+  if (!wanted) return null;
+  const metadata = await sock.groupMetadata(groupId);
+  const participants = metadata.participants || [];
+  const participant = participants.find(p =>
+    [p.phoneNumber, p.id, p.jid, p.lid].some(value => sameNumber(value, wanted))
+  );
+  if (!participant) return { jid: phoneJid(number), aliases: [phoneJid(number)].filter(Boolean), present: false, botAdmin: participants.some(p => p.admin && (p.id === sock.user?.id || p.jid === sock.user?.id)) };
+  const aliases = [...new Set([participant.id, participant.jid, participant.lid, participant.phoneNumber, phoneJid(participant.phoneNumber || number)].filter(Boolean))];
+  const bot = participants.find(p => sameIdentity(p, sock));
+  return { jid: participant.id || participant.jid || phoneJid(number), aliases, present: true, botAdmin: Boolean(bot?.admin), participant };
+}
+
+async function importGroupRulebookCommand(sock, chat, groupName, rulebook) {
+  const resolved = await resolveGroup(sock, groupName, chat);
+  if (!resolved) return;
+  try {
+    const saved = await importGroupRulebook(resolved.id, rulebook);
+    await send(sock, chat, `Imported the complete rulebook [${saved.id}] for "${resolved.group.subject}". Formatting and line breaks were preserved.`);
+  } catch (error) {
+    await send(sock, chat, error.message);
+  }
+}
+
+async function groupCommand(sock, chat, prefix, args, resolvedGroupId = null) {
+  const groups = await listGroups(sock);
+  const input = args.join(' ').trim();
+  const entries = Object.entries(groups);
+  const matches = entries
+    .filter(([, candidate]) => input.toLocaleLowerCase().startsWith(String(candidate.subject || '').toLocaleLowerCase()))
+    .sort((a, b) => String(b[1].subject || '').length - String(a[1].subject || '').length);
+  const exact = matches.filter(([, candidate]) =>
+    normalizeGroupName(input.slice(0, String(candidate.subject || '').length)) === normalizeGroupName(candidate.subject)
+  );
+  const selected = resolvedGroupId && groups[resolvedGroupId]
+    ? [resolvedGroupId, groups[resolvedGroupId]]
+    : exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
+  if (!selected) return send(sock, chat, matches.length
+    ? 'That group name is ambiguous. Use the exact group name.'
+    : 'I could not match that group name. Use !groups first.');
+  const [groupId, group] = selected;
+  const rest = input.slice(String(group.subject || '').length).trim();
+  const [actionRaw, ...params] = rest.split(/\s+/);
+  const action = (actionRaw || '').toLowerCase();
+  if (!action) return send(sock, chat, formatGroupMenu(group.subject, prefix));
+
+
+  if (action === 'status') {
+    const [settings, profile, bans] = await Promise.all([getBotSettings(), getGroupProfile(groupId), getBans(groupId)]);
+    const enabled = Object.hasOwn(settings.groupOverrides || {}, groupId) ? settings.groupOverrides[groupId] : settings.groupsEnabled !== false;
+    const metadata = await sock.groupMetadata(groupId);
+    const bot = (metadata.participants || []).find(p => p.admin && sameIdentity(p, sock));
+    return send(sock, chat, `${group.subject}
+Bot: ${enabled ? 'ON' : 'OFF'}
+Tone: ${profile.tone || 'adaptive'}
+Members: ${metadata.participants?.length || 0}
+Bot admin: ${bot ? 'yes' : 'no'}
+Bot-managed bans: ${Object.keys(bans).length}`);
+  }
+  if (action === 'on' || action === 'off') {
+    const enabled = action === 'on';
+    await updateBotSettings(s => ({ ...s, groupOverrides: { ...(s.groupOverrides || {}), [groupId]: enabled } }));
+    return send(sock, chat, `Spi_tech is now ${enabled ? 'ON' : 'OFF'} in "${group.subject}".`);
+  }
+  if (action === 'tone') {
+    const tone = (params[0] || '').toLowerCase();
+    if (!['adaptive','funny','calm','direct'].includes(tone)) return send(sock, chat, `Choose: ${prefix}group ${group.subject} tone adaptive|funny|calm|direct`);
+    await setGroupTone(groupId, tone);
+    return send(sock, chat, `Tone for "${group.subject}" is now ${tone}.`);
+  }
+  if (action === 'memory') return send(sock, chat, await groupMemory(groupId));
+  if (action === 'learned') {
+    const words = await getGroupStyle(groupId);
+    return send(sock, chat, `Learned words for "${group.subject}": ${words.join(', ') || 'none'}`);
+  }
+  if (action === 'rules') {
+    const rules = await getGroupRules(groupId);
+    const lines = rules.map((rule) => `• [${rule.id}] ${rule.text}`);
+    return send(sock, chat, lines.length
+      ? `Approved rules for "${group.subject}" (${rules.length}/50):\n${lines.join('\n')}`
+      : `No approved rules yet for "${group.subject}". Add one with: !group ${group.subject} rule add <text>`);
+  }
+  if (action === 'pending') {
+    const pending = await getPendingRuleSuggestions(groupId);
+    const lines = pending.map((item) => `• [${item.id}] ${item.text}`);
+    return send(sock, chat, lines.length
+      ? `Pending rule suggestions for "${group.subject}":\n${lines.join('\n')}\nApprove: !group ${group.subject} approve <id>\nReject: !group ${group.subject} reject <id>`
+      : `No pending rule suggestions for "${group.subject}".`);
+  }
+  if (action === 'rule') {
+    const subAction = (params[0] || '').toLowerCase();
+    const value = params.slice(1).join(' ').trim();
+    if (subAction === 'add') {
+      if (!value) return send(sock, chat, `Usage: !group ${group.subject} rule add <rule text>`);
+      try {
+        const rule = await addApprovedGroupRule(groupId, value);
+        return send(sock, chat, `Approved rule [${rule.id}] saved for "${group.subject}".`);
+      } catch (error) { return send(sock, chat, error.message); }
+    }
+    if (subAction === 'remove') {
+      if (!value) return send(sock, chat, `Usage: !group ${group.subject} rule remove <rule-id>`);
+      const removed = await removeGroupRule(groupId, value);
+      return send(sock, chat, removed ? `Removed rule ${value} from "${group.subject}".` : `I could not find rule ${value}.`);
+    }
+    return send(sock, chat, `Use: !group ${group.subject} rule add <text> or rule remove <id>`);
+  }
+  if (action === 'approve' || action === 'reject') {
+    const suggestionId = params[0] || '';
+    if (!suggestionId) return send(sock, chat, `Usage: !group ${group.subject} ${action} <suggestion-id>`);
+    if (action === 'approve') {
+      try {
+        const rule = await approveRuleSuggestion(groupId, suggestionId);
+        return send(sock, chat, rule
+          ? `Suggestion approved as rule [${rule.id}] for "${group.subject}".`
+          : `I could not find pending suggestion ${suggestionId}.`);
+      } catch (error) { return send(sock, chat, error.message); }
+    }
+    const rejected = await rejectRuleSuggestion(groupId, suggestionId);
+    return send(sock, chat, rejected ? `Suggestion ${suggestionId} rejected.` : `I could not find pending suggestion ${suggestionId}.`);
+  }
+  if (action === 'reset') {
+    if ((params[0] || '').toLowerCase() !== 'confirm') return send(sock, chat, `This clears ALL stored data for "${group.subject}", including rules and imported rulebooks, warnings, bans, memory, learned words and group settings. To confirm: ${prefix}group ${group.subject} reset confirm`);
+    await resetGroupData(groupId);
+    return send(sock, chat, `Stored group data reset for "${group.subject}".`);
+  }
+  if (['warnings','warn','kick','ban','unban'].includes(action)) {
+    const { number, reason } = parsePhoneAndReason(params);
+    if (!number) return send(sock, chat, `Use an international number, e.g. ${prefix}group ${group.subject} ${action} 256749341328 (spaces are also allowed: +256 749 341328)`);
+    const member = await memberForNumber(sock, groupId, number);
+    if (action === 'warnings') {
+      const counts = await Promise.all(member.aliases.map(alias => getWarningCount(groupId, alias)));
+      return send(sock, chat, `Warnings for ${number}: ${Math.max(0, ...counts)}`);
+    }
+    if (action === 'unban') {
+      const bans = await getBans(groupId);
+      let removed = false;
+      for (const key of Object.keys(bans)) if (sameNumber(key.split('@')[0], number)) removed = (await removeBan(groupId, key)) || removed;
+      return send(sock, chat, removed ? `Ban lifted for ${number}.` : `${number} was not on the bot-managed ban list.`);
+    }
+    if (action === 'warn') {
+      if (!member.present) return send(sock, chat, 'That exact phone number is not a current participant in this group. No warning was issued.');
+      await warnMember(sock, groupId, member.jid, reason || 'Owner warning');
+      return send(sock, chat, `Warning issued to ${number} in "${group.subject}".`);
+    }
+    if (!member.botAdmin) return send(sock, chat, 'I need to be a group admin before I can remove members.');
+    if (action === 'ban') {
+      for (const alias of member.aliases) await addBan(groupId, alias, 'Owner-issued ban');
+    }
+    if (!member.present) return send(sock, chat, 'That member is not currently in the group. The ban was saved if you chose ban.');
+    try {
+      await removeMember(sock, groupId, member.jid);
+      return send(sock, chat, action === 'ban' ? `${number} removed and added to the bot-managed ban list.` : `${number} removed from the group once.`);
+    } catch (error) {
+      console.error('Remote owner moderation failed:', error.message);
+      return send(sock, chat, action === 'ban' ? 'The ban was saved, but removal failed. Check my admin permissions.' : 'Removal failed. Check my admin permissions.');
+    }
+  }
+  return send(sock, chat, formatGroupMenu(group.subject, prefix));
+}
+
+export async function handlePendingRulebookImport(sock, chat, text, prefix = '!') {
+  const pending = pendingRulebookImports.get(chat);
+  if (!pending) return false;
+  if (Date.now() > pending.expiresAt) { pendingRulebookImports.delete(chat); return false; }
+  const value = String(text || '').trim();
+  if (!value) return false;
+  if (value.toLowerCase() === (prefix + 'cancel').toLowerCase() || value.toLowerCase() === 'cancel') {
+    pendingRulebookImports.delete(chat);
+    await send(sock, chat, 'Rulebook import cancelled.');
+    return true;
+  }
+  if (value.startsWith(prefix)) return false;
+  pendingRulebookImports.delete(chat);
+  try {
+    const saved = await importGroupRulebook(pending.groupId, value);
+    await send(sock, chat, 'Imported the complete rulebook [' + saved.id + '] for "' + pending.groupName + '". Formatting and line breaks were preserved.');
+  } catch (error) { await send(sock, chat, error.message || 'I could not import that rulebook.'); }
+  return true;
+}
+
+export async function handleOwnerVoiceModerationCommand(sock, chat, command, prefix = '!') {
+  const resolved = await resolveGroup(sock, command.groupName, chat);
+  if (!resolved) return true;
+  const args = [
+    resolved.group.subject,
+    command.action,
+    command.number,
+    command.reason || ''
+  ].filter(Boolean);
+  await groupCommand(sock, chat, prefix, args, resolved.id);
+  return true;
+}
+
+export function parseGroupResetCommand(commandText) {
+  const match = String(commandText || '').trim().match(/^group\s+(.+?)\s+reset(?:\s+(confirm))?$/i);
+  return match
+    ? { groupName: match[1].trim(), confirmed: Boolean(match[2]) }
+    : null;
+}
+
+// Normalize invisible formatting and Unicode whitespace inserted by WhatsApp.
+export function normalizeOwnerCommandText(commandText) {
+  return String(commandText || '')
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+export function parseOwnerCommand(commandText) {
+  const normalized = normalizeOwnerCommandText(commandText);
+  const [rawAction, ...args] = normalized.split(' ');
+  return { action: (rawAction || '').toLowerCase(), args };
+}
+
+export async function handleOwnerCommand(sock, chat, commandText, prefix = '!') {
+  const rawCommand = normalizeOwnerCommandText(commandText);
+  if (/^teach(?:\s|$)/i.test(rawCommand)) {
+    const payload = rawCommand.replace(/^teach\s*/i, '').trim();
+    if (!payload || /^help$/i.test(payload)) {
+      await send(sock, chat, 'Meta AI teaching library (private owner chat only):\n!teach <paste Meta AI lesson> — save a lesson permanently\n!teach list — show saved lesson IDs\n!teach remove <id> — remove one lesson\n!teach clear confirm — clear all lessons\nPaste only the teaching material you want Abbie to learn. Saved lessons can influence relevant replies in private chats and groups.');
+      return true;
+    }
+    if (/^list$/i.test(payload)) {
+      const lessons = await listOwnerTeachingLessons();
+      await send(sock, chat, lessons.length
+        ? 'Saved Meta AI teaching lessons (' + lessons.length + '):\n' + lessons.map((item) => '• [' + item.id + '] ' + item.title).join('\n')
+        : 'No Meta AI teaching lessons have been saved yet.');
+      return true;
+    }
+    const showMatch = payload.match(/^show\s+([a-f0-9]{8})$/i);
+    if (showMatch) {
+      const lesson = await getOwnerTeachingLesson(showMatch[1]);
+      await send(sock, chat, lesson
+        ? '[' + lesson.id + '] ' + lesson.title + '\nSource: ' + lesson.source + '\n\n' + lesson.content
+        : 'I could not find that lesson ID.');
+      return true;
+    }
+    const removeMatch = payload.match(/^remove\s+([a-f0-9]{8})$/i);
+    if (removeMatch) {
+      const removed = await removeOwnerTeachingLesson(removeMatch[1]);
+      await send(sock, chat, removed ? 'Teaching lesson removed.' : 'I could not find that lesson ID.');
+      return true;
+    }
+    if (/^clear\s+confirm$/i.test(payload)) {
+      await clearOwnerTeachingLessons();
+      await send(sock, chat, 'All owner teaching lessons have been cleared.');
+      return true;
+    }
+    if (/^clear$/i.test(payload)) {
+      await send(sock, chat, 'This will permanently clear Abbie’s saved teaching library. Confirm with !teach clear confirm.');
+      return true;
+    }
+    const material = payload.replace(/^(?:meta\s*ai\s*:\s*|from\s+meta\s*ai\s*:\s*)/i, '').trim();
+    const saved = await saveOwnerTeachingLesson(material, { source: 'Meta AI' });
+    await send(sock, chat, saved.saved
+      ? 'Saved that Meta AI lesson to my permanent teaching library [' + saved.lesson.id + ']. I will retrieve it when it is relevant to future replies.'
+      : 'That teaching material is too short to save. Send the complete explanation or examples you want me to learn.');
+    return true;
+  }
+
+  const abbieProfileCommand = rawCommand.match(/^abbie-profile(?:\s+(show|set|reset)(?:\s+([a-zA-Z.]+)(?:\s+([\s\S]+))?)?)?$/i);
+  if (abbieProfileCommand) {
+    const mode = (abbieProfileCommand[1] || 'help').toLowerCase();
+    if (mode === 'show') {
+      const profile = await getAbbieCharacterProfile();
+      await send(sock, chat, 'Abbie character profile (defaults plus saved owner changes):\n' + formatAbbieCharacterProfile(profile));
+      return true;
+    }
+    if (mode === 'set') {
+      const field = abbieProfileCommand[2];
+      const value = abbieProfileCommand[3];
+      if (!field || !value) {
+        await send(sock, chat, 'Use: ' + prefix + 'abbie-profile set <field> <value>. For list fields, separate items with |. Example: ' + prefix + 'abbie-profile set preferences.favouriteColour lavender');
+        return true;
+      }
+      try {
+        const profile = await setAbbieCharacterProfileField(field, value);
+        await send(sock, chat, 'Saved your explicit Abbie profile change. It is stored persistently and will remain after a restart. Current value: ' + JSON.stringify(field.split('.').reduce((value, part) => value?.[part], profile)));
+      } catch (error) {
+        await send(sock, chat, error.message || 'I could not save that profile change.');
+      }
+      return true;
+    }
+    if (mode === 'reset') {
+      if ((abbieProfileCommand[2] || '').toLowerCase() !== 'confirm') {
+        await send(sock, chat, 'This removes saved profile overrides and restores the original questionnaire defaults. Nothing changes yet. Confirm with: ' + prefix + 'abbie-profile reset confirm');
+        return true;
+      }
+      await resetAbbieCharacterProfile();
+      await send(sock, chat, 'Abbie character profile restored to the original owner-selected defaults. This reset is saved persistently.');
+      return true;
+    }
+    await send(sock, chat, 'Abbie profile controls (owner only):\n' + prefix + 'abbie-profile show\n' + prefix + 'abbie-profile set <field> <value>\n' + prefix + 'abbie-profile reset confirm\nUse dotted field names from the profile JSON. List values use | between items.');
+    return true;
+  }
+  // Handle resets before the generic group-action tokenizer. This keeps
+  // multi-word group names intact and guarantees a reply for both success
+  // and failure instead of silently falling through the normal command path.
+  const resetMatch = rawCommand.match(/^group\s+(.+?)\s+reset(?:\s+(confirm))?$/i);
+  if (resetMatch) {
+    const groupName = resetMatch[1].trim();
+    const confirmed = Boolean(resetMatch[2]);
+    try {
+      const resolved = await resolveGroup(sock, groupName, chat);
+      if (!resolved) return true;
+      if (!confirmed) {
+        await send(sock, chat, `This permanently clears ALL stored data for "${resolved.group.subject}", including approved rules, imported rulebooks, pending suggestions, warnings, moderation history, bans, learned words, memory, activity data and group-specific settings. Confirm with: ${prefix}group ${resolved.group.subject} reset confirm`);
+        return true;
+      }
+
+      console.info(`Owner requested full reset for group "${resolved.group.subject}".`);
+      await resetGroupData(resolved.id);
+
+      const [bans, settings] = await Promise.all([
+        getBans(resolved.id),
+        getBotSettings()
+      ]);
+      if (Object.keys(bans).length || Object.hasOwn(settings.groupOverrides || {}, resolved.id)) {
+        throw new Error('The reset could not be verified; some group data remains stored.');
+      }
+
+      console.info(`Full group reset completed for "${resolved.group.subject}".`);
+      await send(sock, chat, `Full reset completed for "${resolved.group.subject}". All stored group data was cleared, including its rules and imported rulebook.`);
+    } catch (error) {
+      console.error('Owner full group reset failed:', error);
+      try {
+        await send(sock, chat, `I could not complete the full reset for "${groupName}". Nothing should be treated as reset until verified. Error: ${error.message || 'unknown error'}`);
+      } catch (sendError) {
+        console.error('Could not send group reset error reply:', sendError.message);
+      }
+    }
+    return true;
+  }
+
+  const importCommand = parseRulebookImportCommand(rawCommand);
+  if (importCommand) {
+    if (importCommand.rulebook) {
+      pendingRulebookImports.delete(chat);
+      await importGroupRulebookCommand(sock, chat, importCommand.groupName, importCommand.rulebook);
+    } else {
+      const resolved = await resolveGroup(sock, importCommand.groupName, chat);
+      if (!resolved) return true;
+      pendingRulebookImports.set(chat, { groupId: resolved.id, groupName: resolved.group.subject, expiresAt: Date.now() + RULEBOOK_IMPORT_TTL_MS });
+      await send(sock, chat, 'Ready to import rules for "' + resolved.group.subject + '". Send the complete rulebook in your next message (up to 5,000 characters). Keep all its lines in that message. Send ' + prefix + 'cancel to cancel.');
+    }
+    return true;
+  }
+  const { action, args } = parseOwnerCommand(rawCommand);
+  if (action === 'vault') {
+    const mode = (args[0] || 'help').toLowerCase();
+    const ownerAliases = [chat];
+    try {
+      if (mode === 'add') {
+        const match = rawCommand.match(/^vault\s+add\s+(nursery|secondary|primary)\s+([^|]+)\|\s*([^|]+)\|\s*([\s\S]+)$/i);
+        if (!match) {
+          await send(sock, chat, 'Use: !vault add <nursery|secondary|primary> <label> | <matching phrases separated by ;> | <answer>');
+          return true;
+        }
+        const saved = await addVaultRecord(match[1], match[2], match[3].split(';'), match[4], ownerAliases);
+        await send(sock, chat, 'Saved encrypted vault record "' + saved.label + '" in the selected private compartment.');
+        return true;
+      }
+      if (mode === 'list') {
+        const records = await listVaultRecords(args[1]);
+        await send(sock, chat, records.length
+          ? 'Private records in ' + args[1] + ':\n' + records.map((item) => '• ' + item.label).join('\n')
+          : 'That private compartment currently has no records.');
+        return true;
+      }
+      if (mode === 'remove') {
+        const match = rawCommand.match(/^vault\s+remove\s+(nursery|secondary|primary)\s+(.+)$/i);
+        if (!match) {
+          await send(sock, chat, 'Use: !vault remove <nursery|secondary|primary> <record label>');
+          return true;
+        }
+        const removed = await removeVaultRecord(match[1], match[2], ownerAliases);
+        await send(sock, chat, removed ? 'That encrypted record was removed.' : 'I could not find that record in the selected compartment.');
+        return true;
+      }
+      if (mode === 'key' && (args[1] || '').toLowerCase() === 'create') {
+        const match = rawCommand.match(/^vault\s+key\s+create\s+(nursery|secondary|primary)(?:\s+([^\s]+))?$/i);
+        if (!match) {
+          await send(sock, chat, 'Use: !vault key create <vault> [your password]');
+          return true;
+        }
+        const vault = match[1].toLowerCase();
+        const customPassword = match[2]?.trim() || null;
+        const key = await createVaultAccessKey(vault, ownerAliases, customPassword);
+        const passwordNotice = customPassword
+          ? 'Your chosen password is now active. Spi_tech will not display it again.'
+          : 'Generated password:\n\n' + key;
+        await send(sock, chat, 'A shared ' + vault + ' access password was created. Anyone who has it can answer a matching question in a private chat. It verifies one question only. ' + passwordNotice + '\n\nCreating a new password replaces the previous password for this compartment.');
+        return true;
+      }
+      if (mode === 'key' && (args[1] || '').toLowerCase() === 'revoke') {
+        const vault = (args[2] || '').toLowerCase();
+        const revoked = await revokeVaultAccessKey(vault, ownerAliases);
+        await send(sock, chat, revoked ? 'The shared password and all older access passwords have been revoked for this compartment.' : 'No active access password was found for that compartment.');
+        return true;
+      }
+      if (mode === 'help') {
+        await send(sock, chat, 'Private Vault owner commands\n!vault add <vault> <label> | <matching phrases; separated> | <answer>\n!vault list <vault>\n!vault remove <vault> <label>\n!vault key create <vault> [newpassword]\n!vault key revoke <vault>\n\nAnyone with a compartment password can use it in a private chat. Each password verifies one question only; it never opens a vault permanently. Creating a new password replaces the previous password for that compartment. Custom passwords must be 12–128 printable ASCII characters with no spaces; use !vault key create <vault> [newpassword] whenever you want to change it. Do not store passwords, PINs, OTPs, banking credentials, or recovery secrets here.');
+        return true;
+      }
+      await send(sock, chat, 'Use !vault help for private vault commands.');
+    } catch (error) {
+      console.error('Private vault owner command failed:', error?.message || 'unknown error');
+      await send(sock, chat, 'I could not complete that private vault operation. Check that the three independent vault encryption keys and persistent database are configured correctly.');
+    }
+    return true;
+  }
+  console.info('[OWNER_COMMAND_ROUTE_DIAG]', JSON.stringify({
+    action,
+    argumentCount: args.length
+  }));
+  if (!action) return true;
+
+  if (action === 'signature') {
+    const mode = (args[0] || 'status').toLowerCase();
+    const settings = await getBotSettings();
+    if (mode === 'status') {
+      await send(sock, chat, 'Response signatures: ' + (settings.responseSignaturesEnabled === true ? 'ON' : 'OFF')
+        + '\nGroq: ..  |  Gemini: ...  |  Self-research-assisted: .... (only when research actually supplies evidence)'
+        + '\nSignatures appear on their own final line. Engine identity is determined by the response pipeline.');
+      return true;
+    }
+    if (!['on', 'off'].includes(mode)) {
+      await send(sock, chat, 'Use: ' + prefix + 'signature on|off|status');
+      return true;
+    }
+    await updateBotSettings(current => ({ ...current, responseSignaturesEnabled: mode === 'on' }));
+    await send(sock, chat, 'Response signatures are now ' + mode.toUpperCase() + '.');
+    return true;
+  }
+  if (action === 'news') {
+    const mode = (args[0] || 'status').toLowerCase();
+    const settings = await getBotSettings();
+    if (mode === 'status') {
+      await send(sock, chat, formatUgandaNewsStatus(settings));
+      return true;
+    }
+    if (mode === 'on' || mode === 'off') {
+      await updateBotSettings((current) => ({
+        ...current,
+        worldNews: { ...(current.worldNews || {}), enabled: mode === 'on' }
+      }));
+      await send(sock, chat, `Uganda news monitoring is now ${mode.toUpperCase()}.`);
+      return true;
+    }
+    if (mode === 'alerts' && ['on', 'off'].includes((args[1] || '').toLowerCase())) {
+      const enabled = args[1].toLowerCase() === 'on';
+      await updateBotSettings((current) => ({
+        ...current,
+        worldNews: { ...(current.worldNews || {}), alertsEnabled: enabled }
+      }));
+      await send(sock, chat, `Uganda reported-news alerts are now ${enabled ? 'ON' : 'OFF'}.`);
+      return true;
+    }
+    if (mode === 'now') {
+      try {
+        const articles = await fetchTopUgandaNews();
+        await send(sock, chat, await createUgandaNewsBriefing(articles, 'Uganda news — on demand'));
+      } catch (error) {
+        console.error('Owner requested Uganda news briefing failed:', error.message);
+        await send(sock, chat, 'I could not retrieve fresh Uganda news right now. Please try again shortly.');
+      }
+      return true;
+    }
+    await send(sock, chat, `Use: ${prefix}news status|on|off|now|alerts on|alerts off`);
+    return true;
+  }
+  if (action === 'guide') {
+    const pages = getCommandGuide(args[0] || 'start', prefix);
+    for (const page of pages) await send(sock, chat, page);
+    return true;
+  }
+  if (action === 'help' || action === 'commands' || action === 'menu') {
+    await send(sock, chat, `SPI_TECH COMMAND DIRECTORY
+One place for the controls. Existing commands remain unchanged.
+
+1) MAIN CONTROLS
+${prefix}menu, ${prefix}commands or ${prefix}help — show this directory
+${prefix}status — current bot status
+${prefix}start / ${prefix}stop — enable or pause all chats
+${prefix}start private / ${prefix}stop private — private chats only
+${prefix}features — feature overview
+
+2) AI AND REPLIES
+${prefix}ai status | auto | groq | gemini — choose AI routing
+${prefix}signature status | on | off — response-engine signatures
+
+3) GROUPS
+${prefix}groups — list joined groups
+${prefix}group <group name> — open that group's command guide
+${prefix}groupinfo <group name> — group details
+${prefix}memory <group name> — stored group memory summary
+${prefix}learned <group name> — learned group vocabulary
+${prefix}resetgroup <group name> confirm — clear that group's stored data
+
+Inside ${prefix}group <group name>:
+status; on; off; tone adaptive|funny|calm|direct; memory; learned; rules; pending; import-rules; rule add <text>; rule remove <id>; approve <id>; reject <id>; warnings <number>; warn <number> [reason]; kick <number>; ban <number>; unban <number>; reset confirm.
+Only the verified owner can change official group rules. Moderation also requires the bot's appropriate group permissions.
+
+4) ABBIE LEARNING AND PERSONALITY
+${prefix}teach <paste Meta AI lesson> — save a teaching lesson
+${prefix}teach list — list saved lessons
+${prefix}teach show <id> — read a saved lesson
+${prefix}teach remove <id> — remove one lesson
+${prefix}teach clear — view the confirmation prompt
+${prefix}teach clear confirm — clear all teaching lessons
+${prefix}abbie-profile show — inspect Abbie's character profile
+${prefix}abbie-profile set <field> <value> — save a profile change
+${prefix}abbie-profile reset confirm — restore profile defaults
+
+5) NEWS AND CHECK-INS
+${prefix}news status | on | off | now — Uganda news controls
+${prefix}news alerts on|off — news-alert preference
+${prefix}checkins status | on | off — manage your private check-ins
+
+6) PRIVATE VAULT
+${prefix}vault help — show the vault's full instructions
+${prefix}vault add <vault> <label> | <matching phrases; separated> | <answer>
+${prefix}vault list <nursery|secondary|primary>
+${prefix}vault remove <vault> <label>
+${prefix}vault key create <vault> [password]
+${prefix}vault key revoke <vault>
+Never store passwords, PINs, OTPs, banking credentials or recovery secrets.
+
+7) PAIRED ANDROID PHONE
+${prefix}pair-device <8-digit code> — confirm pairing from Abbie Companion
+${prefix}phone help — supported phone actions
+${prefix}phone ring|find|stop|lock|unlock|volume up|volume down|mute|unmute
+${prefix}phone settings|music|wifi|bluetooth|mobile data|camera
+${prefix}phone flashlight on|flashlight off
+${prefix}phone call <contact> | app <name> | timer <duration> | alarm <time>
+${prefix}phone-status or ${prefix}battery — battery and connection status
+Phone actions require a paired, online phone and the relevant Android permissions.
+
+8) OTHER PRIVATE CONTROLS
+${prefix}sg mode on|off|status — isolated Mine test mode for the verified owner
+${prefix}mine pairing — inspect saved girlfriend pairing answers and preferences (read-only)
+${prefix}cancel — cancel a pending group-rulebook import
+Send the plain word "reset" in a private chat to request a conversation-memory reset; Abbie asks for confirmation before clearing it.
+
+OWNER ACCESS
+Owner controls work only in your verified private chat. Some features are limited to specific chats, group permissions, or a paired phone. This directory lists commands; it does not change their access rules.`);
+    return true;
+  }
+  if (action === 'status') {
+    const settings = await getBotSettings();
+    const overrides = Object.values(settings.groupOverrides || {});
+    await send(sock, chat, `Spi_tech status
+All groups: ${settings.groupsEnabled === false ? 'OFF' : 'ON'}
+All private chats: ${settings.privateEnabled ? 'ON' : 'OFF'}
+AI mode: ${settings.aiMode || 'auto'}
+Group overrides: ${overrides.filter(Boolean).length} ON, ${overrides.filter(v => !v).length} OFF`);
+    return true;
+  }
+  if (action === 'start' || action === 'stop') {
+    const enabled = action === 'start';
+    const target = args.join(' ').trim();
+    if (!target) {
+      await updateBotSettings(s => ({ ...s, groupsEnabled: enabled, privateEnabled: enabled, groupOverrides: {} }));
+      await send(sock, chat, `Spi_tech is now ${enabled ? 'ON' : 'PAUSED'} in all groups and private chats.`);
+      return true;
+    }
+    if (target.toLowerCase() === 'private') {
+      await updateBotSettings(s => ({ ...s, privateEnabled: enabled }));
+      await send(sock, chat, `Spi_tech is now ${enabled ? 'ON' : 'OFF'} in all private chats.`);
+      return true;
+    }
+    const resolved = await resolveGroup(sock, target, chat);
+    if (!resolved) return true;
+    await updateBotSettings(s => ({ ...s, groupOverrides: { ...(s.groupOverrides || {}), [resolved.id]: enabled } }));
+    await send(sock, chat, `Spi_tech is now ${enabled ? 'ON' : 'OFF'} in "${resolved.group.subject}".`);
+    return true;
+  }
+  if (action === 'ai') {
+    const mode = (args[0] || 'status').toLowerCase();
+    const settings = await getBotSettings();
+    if (mode === 'status') {
+      await send(sock, chat, `AI mode: ${settings.aiMode || 'auto'} (auto = Groq first, Gemini backup; optional OpenRouter last).`);
+      return true;
+    }
+    if (!['auto','groq','gemini'].includes(mode)) {
+      await send(sock, chat, `Choose: ${prefix}ai auto, ${prefix}ai groq, or ${prefix}ai gemini.`);
+      return true;
+    }
+    await updateBotSettings(s => ({ ...s, aiMode: mode }));
+    await send(sock, chat, `AI mode saved: ${mode}.${mode === 'auto' ? ' Groq first, Gemini backup.' : mode === 'groq' ? ' Groq only.' : ' Gemini only.'}`);
+    return true;
+  }
+  if (action === 'groups') {
+    let groups;
+    try { groups = await listGroups(sock); }
+    catch (error) { console.error('Owner groups command failed:', error.message); await send(sock, chat, 'I could not load groups right now.'); return true; }
+    const rows = Object.values(groups).map(g => `• ${g.subject || '(unnamed group)'}`).sort();
+    await send(sock, chat, rows.length ? `Your groups ( ${rows.length} ):\n${rows.join('\n')}\n\nUse ${prefix}group <exact group name> for controls.` : 'Spi_tech is not currently in any groups.');
+    return true;
+  }
+  if (action === 'group') {
+    try { await groupCommand(sock, chat, prefix, args); }
+    catch (error) { console.error('Owner group command failed:', error.message); await send(sock, chat, 'That group action failed. Check the group name and my admin permissions, then try again.'); }
+    return true;
+  }
+  if (['groupinfo','memory','learned','resetgroup'].includes(action)) {
+    const name = args.join(' ').replace(/\s+confirm$/i, '').trim();
+    if (!name) { await send(sock, chat, `Usage: ${prefix}${action} <exact group name>`); return true; }
+    const resolved = await resolveGroup(sock, name, chat);
+    if (!resolved) return true;
+    if (action === 'groupinfo') {
+      const metadata = await sock.groupMetadata(resolved.id);
+      const settings = await getBotSettings();
+      const enabled = Object.hasOwn(settings.groupOverrides || {}, resolved.id) ? settings.groupOverrides[resolved.id] : settings.groupsEnabled !== false;
+      const bans = await getBans(resolved.id);
+      await send(sock, chat, `Group: ${resolved.group.subject}
+Members: ${metadata.participants?.length || 0}
+Spi_tech: ${enabled ? 'ON' : 'OFF'}
+Description: ${metadata.desc || 'not set'}
+Bot-managed bans: ${Object.keys(bans).length}`);
+      return true;
+    }
+    if (action === 'memory') { await send(sock, chat, await groupMemory(resolved.id)); return true; }
+    if (action === 'learned') { await send(sock, chat, `Learned words: ${(await getGroupStyle(resolved.id)).join(', ') || 'none'}`); return true; }
+    if (action === 'resetgroup') {
+      if (!args.join(' ').toLowerCase().endsWith(' confirm')) {
+        await send(sock, chat, `This clears all stored warnings, learned words, bot-managed bans and group settings for "${resolved.group.subject}". Confirm with ${prefix}resetgroup ${resolved.group.subject} confirm.`);
+        return true;
+      }
+      await resetGroupData(resolved.id);
+      await send(sock, chat, `Stored data reset for "${resolved.group.subject}".`);
+      return true;
+    }
+  }
+  if (action === 'features') {
+    await send(sock, chat, `Spi_tech features
+• WhatsApp group and private chat replies
+• Owner controls and per-group enable/disable
+• Group tone and learned vocabulary
+• Warnings, one-time kicks and bot-managed rejoin bans
+• Groq/Gemini AI selection with automatic fallback mode
+• Group context, direct reply threads and idle conversation
+• Group memory inspection, admin-saved notes and reset
+• Private owner dashboard (when configured)
+Note: group chat transcripts are held temporarily in RAM, not saved as permanent transcripts.`);
+    return true;
+  }
+  return false;
+}

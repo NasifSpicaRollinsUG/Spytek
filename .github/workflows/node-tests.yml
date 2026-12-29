@@ -1,0 +1,41 @@
+name: Node tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      NODE_OPTIONS: --throw-deprecation
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: init.defaultBranch
+      GIT_CONFIG_VALUE_0: main
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22.23.5]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+      - name: Activate pinned Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@1.22.22 --activate
+      - name: Install dependencies
+        run: |
+          yarn install --frozen-lockfile --non-interactive --no-progress
+      - name: Inspect parser dependency tree
+        run: yarn list --pattern 'parse5|cheerio|link-preview-js'
+      - name: Audit dependencies
+        run: node scripts/audit-dependencies.js
+      - name: Run tests
+        run: yarn test

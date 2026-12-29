@@ -1,0 +1,38 @@
+{
+  "name": "whatsapp-group-ai",
+  "version": "0.1.36",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test",
+    "test:db": "node scripts/check-store-concurrency.js",
+    "test:device": "node scripts/check-device-replay.js"
+  },
+  "engines": {
+    "node": ">=22.19.0 <23.0.0"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.1.1",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pino": "^9.6.0",
+    "qrcode-terminal": "^0.12.0",
+    "pg": "^8.16.3",
+    "ffmpeg-static": "^5.2.0",
+    "@renderinc/sdk": "1.5.0",
+    "link-preview-js": "6.0.1"
+  },
+  "packageManager": "yarn@1.22.22",
+  "optionalDependencies": {
+    "sharp": "^0.35.6"
+  },
+  "resolutions": {
+    "cheerio": "1.2.0",
+    "parse5": "8.1.1",
+    "parse5-htmlparser2-tree-adapter": "8.0.2",
+    "parse5-parser-stream": "8.1.1",
+    "domutils": "4.1.0"
+  }
+}

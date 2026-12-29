@@ -1,0 +1,56 @@
+name: Validate Spi_tech
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [repair/stabilize-spi-tech, 'improve/**']
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-and-install:
+    runs-on: ubuntu-latest
+    env:
+      NODE_OPTIONS: --throw-deprecation
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: init.defaultBranch
+      GIT_CONFIG_VALUE_0: main
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.23.5
+          package-manager-cache: false
+      - name: Activate pinned Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@1.22.22 --activate
+      - name: Verify pinned Render Node version
+        run: |
+          test "$(cat .node-version)" = "22.23.5"
+          node -e "const p = require('./package.json'); if (p.engines.node !== '>=22.19.0 <23.0.0') process.exit(1)"
+      - name: Install dependencies
+        run: |
+          if [[ "${GITHUB_HEAD_REF}" == "feature/abbie-human-mirror-capability-transfer" || "${GITHUB_HEAD_REF}" == "test/baileys-6.7.23-compatibility" ]]; then
+            yarn install --non-interactive --no-progress
+          else
+            yarn install --frozen-lockfile --non-interactive --no-progress
+          fi
+      - name: Audit dependencies
+        run: node scripts/audit-dependencies.js
+      - name: Run conversation logic tests
+        run: yarn test
+      - name: Check JavaScript syntax
+        run: |
+          node --check src/index.js
+          node --check src/message-handler.js
+          node --check src/brain.js
+          node --check src/moderation.js
+          node --check src/store.js
+          node --check src/local-engine.js
+          node --check src/personal-vault.js
+          node --check src/owner-inbox.js
+          node --check src/owner-commands.js
+          node --check src/media.js
