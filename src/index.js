@@ -26,7 +26,7 @@ let lastError = null;
 let pairingCode = null;
 let pairingNumber = null;
 let pairingRequested = false;
-let pairingRateLimitedUntil = 0;
+let pairingRateLimitedUntil = Date.parse(process.env.PAIRING_COOLDOWN_UNTIL || '') || 0;
 let reconnectTimer;
 const PAIRING_COOLDOWN_FILE = path.join(AUTH_DIR, 'pairing-rate-limit.json');
 const PAIRING_COOLDOWN_MS = 30 * 60 * 1000;
@@ -200,6 +200,10 @@ app.post('/pair', requireAdmin, async (req, res) => {
   if (!/^\d{8,15}$/.test(phone)) return res.status(400).json({
     error: 'Provide an international phone number, digits only. Uganda example: 2567XXXXXXXX.',
   });
+  if (Date.now() < pairingRateLimitedUntil) return res.status(429).json({
+    error: 'WhatsApp has temporarily rate-limited pairing. Wait before requesting another code.',
+    retryAfter: new Date(pairingRateLimitedUntil).toISOString(),
+  });
   if (connected) return res.status(409).json({ error: 'Spytek is already connected to WhatsApp.' });
   if (connecting) return res.status(409).json({ error: 'WhatsApp is already starting. Check /status shortly.' });
   pairingNumber = phone;
@@ -224,7 +228,7 @@ app.listen(PORT, '0.0.0.0', async () => {
     } else if (/^\d{8,15}$/.test(WHATSAPP_PHONE_NUMBER)) {
       try {
         const savedCooldown = JSON.parse(await fs.readFile(PAIRING_COOLDOWN_FILE, 'utf8'));
-        pairingRateLimitedUntil = Number(savedCooldown.until) || 0;
+        pairingRateLimitedUntil = Math.max(pairingRateLimitedUntil, Number(savedCooldown.until) || 0);
       } catch {}
       if (Date.now() < pairingRateLimitedUntil) {
         lastError = 'WhatsApp pairing cooldown is active. Spytek will not request another code until it expires.';
