@@ -14,7 +14,7 @@ import { recordGroupChatMessage, getRecentGroupChatMessages } from './group-chat
 import { resolveGroqModel } from './ai-models.js';
 import { getRetryAfterMs, getRetryDelayMs, isRetryableProviderStatus, shouldRetrySameProvider, isDailyRequestQuotaError, getDailyQuotaCooldownMs } from './ai-request-policy.js';
 import { queueEvictedConversationMessages, updateConversationMemory, formatConversationMemoryForPrompt } from './conversation-memory.js';
-import { buildPrivateConversationTurn, parsePrivateConversationDecision, commitPrivateConversationTurn, clearPrivateConversationState, shapePrivateSmallTalkReply } from './conversation-core.js';
+import { buildPrivateConversationTurn, parsePrivateConversationDecision, commitPrivateConversationTurn, clearPrivateConversationState } from './conversation-core.js';
 import { parseResearchRequest, parseExplicitResearchIntent, researchQuestion, formatResearchEvidence, saveResearchKnowledge, retrieveUniversalLearnings, saveUniversalLearning } from './research.js';
 import { UNIVERSAL_LEARNING_INSTRUCTIONS, formatUniversalLearningContext, buildUniversalLessonPrompt, parseUniversalLesson, shouldCacheResearchAnswer } from './universal-learning.js';
 import { boundAIRequestPayload, estimateAIRequestCharacters } from './ai-prompt-budget.js';
@@ -1642,7 +1642,7 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
         await updateHumanMirrorState('self:global', (previous) => mergeHumanMirrorSelfModelUpdate(previous, humanMirrorEnvelope.selfModelUpdate, receivedAt))
           .catch((error) => console.warn('Human Mirror shared self-model save failed:', error.message));
       }
-      const reply = shapePrivateSmallTalkReply(text, decision.reply);
+      const reply = decision.reply;
       const finalDecision = { ...decision, reply };
       commitPrivateConversationTurn(chatId, finalDecision);
       rememberBotReply(chatId, reply);
