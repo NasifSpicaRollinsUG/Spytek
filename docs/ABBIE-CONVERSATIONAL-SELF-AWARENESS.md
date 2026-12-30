@@ -9,7 +9,7 @@ Abbie should understand ordinary requests instead of requiring the owner to memo
 Examples:
 - “Abbie, I need some assistance.”
 - “What can you do?”
-- “Check Spi_tech’s status.”
+- “Check Spytek’s status.”
 - “Show the DIE HARDs group status.”
 - “Switch the AI model to Gemini.”
 - “Change your favourite colour to lavender.”
