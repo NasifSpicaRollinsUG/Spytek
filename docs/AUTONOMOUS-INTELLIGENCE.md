@@ -1,4 +1,4 @@
-# Spi_tech Autonomous Intelligence
+# Spytek Autonomous Intelligence
 
 This feature adds an autonomous activity layer without replacing the existing brain, persona instructions, message handler, group-memory model, image generator, voice-note generator, or Baileys socket.
 
