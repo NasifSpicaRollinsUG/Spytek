@@ -122,7 +122,7 @@ test('private turn builder includes a bounded transcript and marks assistant mes
     addressDirectly: true
   });
   assert.equal(turn.identityContext.creator.isAlsoCreator, true);
-  assert.equal(turn.identityContext.creator.relationshipNature, 'established older-brother and younger-sister relationship within Spi_tech’s personal story');
+  assert.equal(turn.identityContext.creator.relationshipNature, 'established older-brother and younger-sister relationship within Spytek’s personal story');
 });
 
 test('unverified private contacts do not inherit the Creator speaker identity', () => {
