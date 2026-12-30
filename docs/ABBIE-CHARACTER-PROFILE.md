@@ -1,7 +1,7 @@
 # Abbie Individual Character Profile
 
 **Revision:** ABBIE-CHARACTER-PROFILE-001  
-**Backend release:** Spi_tech 0.1.19  
+**Backend release:** Spytek 0.1.19  
 **Status:** Initial owner-selected profile defaults
 
 ## Purpose
