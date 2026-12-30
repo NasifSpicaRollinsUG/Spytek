@@ -535,6 +535,35 @@ async function requestGeminiModel(model, apiKey, payload, attempts = 2, { prompt
   return { answer: null, retryable: true };
 }
 
+
+async function requestGeminiWithFallback(model, apiKey, payload, { promptBudget = 'standard', attempts = 1 } = {}) {
+  if (isProviderCoolingDown('gemini')) return null;
+  if (!apiKey) return null;
+
+  const configuredFallbacks = process.env.GEMINI_FALLBACK_MODELS
+    || process.env.GEMINI_FALLBACK_MODEL
+    || 'gemini-3.5-flash-lite,gemini-3.1-flash-lite';
+  const fallbackModels = [...new Set(configuredFallbacks
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value) => value && value !== model))];
+
+  const primary = await requestGeminiModel(model, apiKey, payload, attempts, { promptBudget });
+  if (primary.answer) return primary.answer;
+  if (!primary.retryable) return null;
+
+  for (const fallbackModel of fallbackModels) {
+    console.warn(`Spi_tech: trying backup Gemini model ${fallbackModel}.`);
+    const backup = await requestGeminiModel(fallbackModel, apiKey, payload, 1, { promptBudget });
+    if (backup.answer) return backup.answer;
+    // A model-specific hard error must not stop the remaining fallback chain.
+    // Only daily quota exhaustion opens the provider circuit inside requestGeminiModel.
+  }
+
+  coolDownProvider('gemini');
+  return null;
+}
+
 async function askGemini(groupId, style, profile, mood, proactive, customInstructions = null, researchEvidence = '') {
   if (isProviderCoolingDown('gemini')) return null;
   const apiKey = process.env.GEMINI_API_KEY;
@@ -550,13 +579,7 @@ async function askGemini(groupId, style, profile, mood, proactive, customInstruc
   const model = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'].includes(configuredModel)
     ? 'gemini-3.8-flash'
     : configuredModel;
-  const configuredFallbacks = process.env.GEMINI_FALLBACK_MODELS
-    || process.env.GEMINI_FALLBACK_MODEL
-    || 'gemini-3.5-flash-lite,gemini-3.1-flash-lite';
-  const fallbackModels = [...new Set(configuredFallbacks
-    .split(',')
-    .map((value) => value.trim())
-    .filter((value) => value && value !== model))];
+
   const history = recentContext.get(groupId) || [];
   if (history.length === 0) return null;
 
@@ -572,23 +595,7 @@ async function askGemini(groupId, style, profile, mood, proactive, customInstruc
   };
 
   const promptBudget = researchEvidence ? 'research' : 'conversation';
-  const primary = await requestGeminiModel(model, apiKey, payload, 2, { promptBudget });
-  if (primary.answer) return primary.answer;
-
-  // Walk the configured Lite-model chain when a model is temporarily unavailable.
-  // The provider-wide cooldown is applied only after every configured model fails,
-  // so a 503 from the primary cannot prevent its own backups from being attempted.
-  if (!primary.retryable) return null;
-
-  for (const fallbackModel of fallbackModels) {
-    console.warn(`Spi_tech: trying backup Gemini model ${fallbackModel}.`);
-    const backup = await requestGeminiModel(fallbackModel, apiKey, payload, 1, { promptBudget });
-    if (backup.answer) return backup.answer;
-    if (!backup.retryable) return null;
-  }
-
-  coolDownProvider('gemini');
-  return null;
+  return requestGeminiWithFallback(model, apiKey, payload, { promptBudget, attempts: 2 });
 }
 
 export function buildOpenAICompatibleRequestBody({ model, messages, payload }) {
@@ -752,7 +759,8 @@ export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens
           ],
           generationConfig: { ...payload.generationConfig, maxOutputTokens: Math.max(1100, payload.generationConfig.maxOutputTokens || 0) }
         };
-        const reviewed = await requestGeminiModel(reviewerModel, process.env.GEMINI_API_KEY, reviewPayload, 1, { promptBudget });
+        const reviewedAnswer = await requestGeminiWithFallback(reviewerModel, process.env.GEMINI_API_KEY, reviewPayload, { promptBudget, attempts: 1 });
+        const reviewed = { answer: reviewedAnswer };
         if (reviewed.answer) {
           console.info('Spi_tech research response completed with Groq draft and Gemini review.');
           return returnMetadata
@@ -768,7 +776,8 @@ export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens
   if (mode !== 'groq' && process.env.GEMINI_API_KEY && !isProviderCoolingDown('gemini')) {
     const configuredModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
     const model = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'].includes(configuredModel) ? 'gemini-3.8-flash' : configuredModel;
-    const result = await requestGeminiModel(model, process.env.GEMINI_API_KEY, payload, 1, { promptBudget });
+    const geminiAnswer = await requestGeminiWithFallback(model, process.env.GEMINI_API_KEY, payload, { promptBudget, attempts: 1 });
+    const result = { answer: geminiAnswer };
     if (result.answer) return returnMetadata ? { text: result.answer.slice(0, 12000), engine: 'gemini' } : result.answer.slice(0, 12000);
   }
 
@@ -809,7 +818,8 @@ export async function summarizeNewsWithAI(prompt) {
   if (mode !== 'groq' && process.env.GEMINI_API_KEY) {
     const configuredModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
     const model = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'].includes(configuredModel) ? 'gemini-3.8-flash' : configuredModel;
-    const result = await requestGeminiModel(model, process.env.GEMINI_API_KEY, payload, 1);
+    const geminiAnswer = await requestGeminiWithFallback(model, process.env.GEMINI_API_KEY, payload, { attempts: 1 });
+    const result = { answer: geminiAnswer };
     if (result.answer) return result.answer.slice(0, 8500);
   }
 
