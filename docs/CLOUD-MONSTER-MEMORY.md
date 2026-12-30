@@ -1,8 +1,8 @@
-# Spi_tech Cloud Monster Memory
+# Spytek Cloud Monster Memory
 
 This release adds an encrypted long-term archive for ordinary WhatsApp messages. It stores the complete original text as one message record with timestamp, sender identity/name, message ID, direction, message type, quoted-message ID when available, and attachment metadata. It does not split a sentence into one database row per word.
 
-Incoming messages and Spi_tech's outgoing replies are encrypted into a PostgreSQL retry queue. A background worker batches them by conversation and UTC day, compresses the JSON Lines data, encrypts it with AES-256-GCM, uploads it to a private Cloudflare R2 bucket, writes a minimal manifest, and only then deletes the queue rows. Deterministic batch object keys make retries idempotent.
+Incoming messages and Spytek's outgoing replies are encrypted into a PostgreSQL retry queue. A background worker batches them by conversation and UTC day, compresses the JSON Lines data, encrypts it with AES-256-GCM, uploads it to a private Cloudflare R2 bucket, writes a minimal manifest, and only then deletes the queue rows. Deterministic batch object keys make retries idempotent.
 
 ## Render environment variables
 
@@ -24,7 +24,7 @@ The existing signed device protocol protects GET /api/device/spi-tech/memory/sta
 
 Search JSON fields: conversationId, query, from, to, limit. The conversationId is the WhatsApp JID. Search is bounded to 100 archive objects and 100 returned messages per request. Abbie must be paired and sign the exact request path and body.
 
-Spi_tech automatically searches the current conversation's archive for historical questions (for example, who said something or when it was mentioned) and adds a small set of timestamped excerpts to its reasoning context. The excerpts are treated as untrusted quoted evidence. Paired Abbie can also use the signed search endpoint.
+Spytek automatically searches the current conversation's archive for historical questions (for example, who said something or when it was mentioned) and adds a small set of timestamped excerpts to its reasoning context. The excerpts are treated as untrusted quoted evidence. Paired Abbie can also use the signed search endpoint.
 
 ## Scope and safeguards
 
@@ -43,4 +43,4 @@ Spi_tech automatically searches the current conversation's archive for historica
 
 When Tigris is selected, Cloud Monster Memory uses a default application archive cap of 3.5 GiB (3,758,096,384 bytes), leaving approximately 1.5 GiB of the published 5 GiB monthly Standard-storage allowance as headroom for other buckets and account activity. A configured `CLOUD_MEMORY_MAX_ARCHIVE_BYTES` can lower this cap but cannot raise it above 3.5 GiB. This is an application-level archive cap, not an account-wide hard limit: other buckets and services on the same Tigris account share the allowance.
 
-Tigris currently publishes 5 GiB Standard storage, 10,000 Class A requests and 100,000 Class B requests per account per month. Spi_tech reserves no more than 8,000 PUT/Class A operations and 80,000 GET/Class B operations per month. The Control Room reports these application reservations and archive-manifest byte totals; it does not query Tigris billing or total account usage. Other buckets, lifecycle-retained objects, and external clients are not included in the Spi_tech archive estimate. The system pauses new Cloud Monster Memory storage requests when its monthly reservation ceiling is reached.
+Tigris currently publishes 5 GiB Standard storage, 10,000 Class A requests and 100,000 Class B requests per account per month. Spytek reserves no more than 8,000 PUT/Class A operations and 80,000 GET/Class B operations per month. The Control Room reports these application reservations and archive-manifest byte totals; it does not query Tigris billing or total account usage. Other buckets, lifecycle-retained objects, and external clients are not included in the Spytek archive estimate. The system pauses new Cloud Monster Memory storage requests when its monthly reservation ceiling is reached.
