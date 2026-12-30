@@ -10,7 +10,7 @@
     <string name="abbie_ui_f1017e0b" formatted="false">✦  DEVICE CONTROL</string>
     <string name="abbie_ui_a9cbac3a" formatted="false">Device controls</string>
     <string name="abbie_ui_489e4d65" formatted="false">Device status</string>
-    <string name="abbie_ui_81d69656" formatted="false">Manage your phone, monitor device health and connect securely to Spi_tech.</string>
+    <string name="abbie_ui_81d69656" formatted="false">Manage your phone, monitor device health and connect securely to Spytek.</string>
     <string name="abbie_ui_d15ec0f8" formatted="false">Your spoken words will appear here while you talk.</string>
     <string name="abbie_ui_1094af25" formatted="false">Phone finder is ringing.</string>
     <string name="abbie_ui_702adcbc" formatted="false">Phone-finder alarm stopped.</string>
@@ -30,12 +30,12 @@
     <string name="abbie_ui_3132f659" formatted="false">Bluetooth discovery was denied by Android.</string>
     <string name="abbie_ui_f86b4a85" formatted="false">PIN/password: saved securely</string>
     <string name="abbie_ui_227cf099" formatted="false">PIN/password: not configured</string>
-    <string name="abbie_ui_9e797fe" formatted="false">Checking Spi_tech…</string>
+    <string name="abbie_ui_9e797fe" formatted="false">Checking Spytek…</string>
     <string name="abbie_ui_22ce1fef" formatted="false">network error</string>
     <string name="abbie_ui_a5682881" formatted="false">Open Android Settings and enable Display over other apps for Abbie.</string>
     <string name="abbie_ui_6e2f6e44" formatted="false">Permission is off. Enable Display over other apps first.</string>
     <string name="abbie_ui_10f49984" formatted="false">Check for an update first.</string>
-    <string name="abbie_update_checking_official_feed">Checking the official Spi_tech release feed…</string>
+    <string name="abbie_update_checking_official_feed">Checking the official Spytek release feed…</string>
     <string name="abbie_ui_64a2c62f" formatted="false">connection unavailable</string>
     <string name="abbie_ui_4a35b7be" formatted="false">●</string>
     <string name="abbie_ui_4e35be0a" formatted="false">○</string>
@@ -82,7 +82,7 @@
     <string name="abbie_ui_32f959e4" formatted="false">Pairing code expired. Tap Pair this phone to generate a new code.</string>
     <string name="abbie_ui_f25d6ee3" formatted="false">Still waiting. Keep the app open and confirm the code in your owner WhatsApp chat.</string>
     <string name="abbie_ui_82e33ef8" formatted="false">Remote control service requested. Check its notification.</string>
-    <string name="abbie_ui_6534d4ab" formatted="false">Phone status sent securely to Spi_tech.</string>
+    <string name="abbie_ui_6534d4ab" formatted="false">Phone status sent securely to Spytek.</string>
     <string name="abbie_ui_eeda06a8" formatted="false">waiting</string>
 <string name="abbie_battery_details">Battery health   %1$s\nCharging state   %2$s\nPower source     %3$s\nBattery type     %4$s\nCharge counter   %5$s\nEnergy counter   %6$s\nTemperature      %7$s\nCell voltage     %8$s\nBattery current  %9$s\nCharge power     %10$s\nThermal status   %11$s</string>
 <string name="abbie_bluetooth_device">%1$s\n    Address: %2$s\n    Paired · Android 10 does not expose battery percentage for most accessories</string>
@@ -125,7 +125,7 @@
     <string name="abbie_phone_finder_error">Could not start the phone finder: %1$s</string>
     <string name="abbie_phone_paired_successfully">Phone successfully paired. Device ID: %1$s</string>
     <string name="abbie_slider_value">%1$s · %2$d%%</string>
-<string name="abbie_server_unavailable">Spi_tech status unavailable: %1$s</string>
+<string name="abbie_server_unavailable">Spytek status unavailable: %1$s</string>
     <string name="abbie_lock_status">%1$s\nAccessibility: %2$s\n%3$s</string>
     <string name="abbie_permission_status">%1$s: %2$s</string>
     <string name="abbie_permission_location">Location</string>
@@ -164,13 +164,13 @@
     <string name="abbie_monitoring_pair_stream">PAIR TO STREAM</string>
     <string name="abbie_monitoring_detail">MONTH-TO-DATE\nReceived: %1$d · Processed: %2$d · Sent: %3$d · Errors: %4$d\nGroup: %5$d · Private: %6$d\nAverage processing: %7$d ms · Connection changes: %8$d</string>
     <string name="abbie_monitoring_initial_events">Recent activity records will appear here.</string>
-    <string name="abbie_monitoring_pair_required">Monitoring requires this phone to be securely paired with Spi_tech.</string>
-    <string name="abbie_monitoring_abbie_unpaired">Abbie Android: %1$s (versionCode %2$d)\nSpi_tech bot: not connected\nBackend build: unavailable\nMonitoring API: unavailable</string>
+    <string name="abbie_monitoring_pair_required">Monitoring requires this phone to be securely paired with Spytek.</string>
+    <string name="abbie_monitoring_abbie_unpaired">Abbie Android: %1$s (versionCode %2$d)\nSpytek bot: not connected\nBackend build: unavailable\nMonitoring API: unavailable</string>
     <string name="abbie_monitoring_no_data_until_pairing">No monitoring data is available until pairing is complete.</string>
     <string name="abbie_monitoring_syncing">Synchronising secure monitoring records…</string>
     <string name="abbie_monitoring_event_line">%1$s · %2$s · %3$s · %4$s</string>
     <string name="abbie_monitoring_no_events">No activity records have been recorded yet.</string>
-    <string name="abbie_monitoring_versions">Abbie Android: %1$s (versionCode %2$d)\nSpi_tech bot: %3$s\nBackend build: %4$s\nMonitoring API: %5$s · schema %6$d</string>
+    <string name="abbie_monitoring_versions">Abbie Android: %1$s (versionCode %2$d)\nSpytek bot: %3$s\nBackend build: %4$s\nMonitoring API: %5$s · schema %6$d</string>
     <string name="abbie_monitoring_sync_failed">Monitoring sync failed: %1$s</string>
     <string name="abbie_monitoring_service_unavailable">service unavailable</string>
     <string name="abbie_monitoring_privacy_retention">Records contain event type, group/private scope, outcome, component, duration and timestamp only. Records are retained for up to 90 days. The API also supports custom report ranges up to 90 days.</string>
