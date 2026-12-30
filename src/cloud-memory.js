@@ -106,7 +106,7 @@ export function resolveCloudMemoryStorageConfig(env = process.env, requestedProv
   if (provider === 'tigris') {
     const access = String(env.CLOUD_MEMORY_S3_ACCESS_KEY_ID || env.TIGRIS_ACCESS_KEY_ID || '').trim();
     const secret = String(env.CLOUD_MEMORY_S3_SECRET_ACCESS_KEY || env.TIGRIS_SECRET_ACCESS_KEY || '').trim();
-    const bucket = String(env.CLOUD_MEMORY_S3_BUCKET || env.TIGRIS_BUCKET || '').trim();
+    const bucket = String(env.CLOUD_MEMORY_S3_BUCKET || env.TIGRIS_BUCKET || 'spytek').trim();
     const endpointText = String(env.CLOUD_MEMORY_S3_ENDPOINT || env.TIGRIS_ENDPOINT || 'https://t3.storage.dev').trim();
     const region = String(env.CLOUD_MEMORY_S3_REGION || env.TIGRIS_REGION || 'auto').trim();
     let endpoint;
