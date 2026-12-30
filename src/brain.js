@@ -506,11 +506,12 @@ async function requestGeminiModel(model, apiKey, payload, attempts = 2, { prompt
         return { answer: null, retryable: false };
       }
       if (response.status === 429) {
-        coolDownProvider('gemini', Math.max(DEFAULT_PROVIDER_COOLDOWN_MS, getRetryAfterMs(response.headers, details) || 0));
-        return { answer: null, retryable: false };
+        // A model-specific rate limit should not block trying another Gemini model.
+        // Daily/project quota exhaustion is handled separately above.
+        console.warn(`Spi_tech Gemini model ${model} is rate limited; checking fallback models.`);
+        return { answer: null, retryable: true };
       }
       const retryable = RETRYABLE_GEMINI_STATUSES.has(response.status);
-      if (response.status === 503 && attempt >= attempts) coolDownProvider('gemini');
       console.error(
         `Spi_tech Gemini API error: model=${model}, HTTP ${response.status}, attempt=${attempt}.`,
         details.slice(0, 500)
@@ -547,7 +548,13 @@ async function askGemini(groupId, style, profile, mood, proactive, customInstruc
   const model = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'].includes(configuredModel)
     ? 'gemini-3.8-flash'
     : configuredModel;
-  const fallbackModel = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+  const configuredFallbacks = process.env.GEMINI_FALLBACK_MODELS
+    || process.env.GEMINI_FALLBACK_MODEL
+    || 'gemini-3.5-flash-lite,gemini-3.1-flash-lite';
+  const fallbackModels = [...new Set(configuredFallbacks
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value) => value && value !== model))];
   const history = recentContext.get(groupId) || [];
   if (history.length === 0) return null;
 
@@ -566,12 +573,20 @@ async function askGemini(groupId, style, profile, mood, proactive, customInstruc
   const primary = await requestGeminiModel(model, apiKey, payload, 2, { promptBudget });
   if (primary.answer) return primary.answer;
 
-  // Only switch models for temporary availability/time-out failures.
-  if (!primary.retryable || fallbackModel === model) return null;
+  // Walk the configured Lite-model chain when a model is temporarily unavailable.
+  // The provider-wide cooldown is applied only after every configured model fails,
+  // so a 503 from the primary cannot prevent its own backups from being attempted.
+  if (!primary.retryable) return null;
 
-  console.warn(`Spi_tech: trying backup Gemini model ${fallbackModel}.`);
-  const backup = await requestGeminiModel(fallbackModel, apiKey, payload, 1, { promptBudget });
-  return backup.answer;
+  for (const fallbackModel of fallbackModels) {
+    console.warn(`Spi_tech: trying backup Gemini model ${fallbackModel}.`);
+    const backup = await requestGeminiModel(fallbackModel, apiKey, payload, 1, { promptBudget });
+    if (backup.answer) return backup.answer;
+    if (!backup.retryable) return null;
+  }
+
+  coolDownProvider('gemini');
+  return null;
 }
 
 export function buildOpenAICompatibleRequestBody({ model, messages, payload }) {
