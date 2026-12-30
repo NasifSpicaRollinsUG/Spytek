@@ -7,7 +7,7 @@ with AES-256-GCM before they are written to PostgreSQL.
 
 ## Required Render environment
 
-Set these variables on the Spi_tech service before enabling the archive:
+Set these variables on the Spytek service before enabling the archive:
 
 - `DATABASE_URL`: PostgreSQL connection string. The archive deliberately does
   not fall back to the local JSON store.
