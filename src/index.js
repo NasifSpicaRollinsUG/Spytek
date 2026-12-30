@@ -106,12 +106,12 @@ function recordRuntimeError(area, error) {
 }
 
 app.get('/', (req, res) => {
-  res.send('Spi_tech server is running.');
+  res.send('Spytek server is running.');
 });
 
 app.get('/health', (req, res) => {
   res.json({
-    service: 'Spi_tech',
+    service: 'Spytek',
     appVersion: APP_VERSION,
     revision: RELEASE_REVISION,
     baileysVersion: '7.1.1',
@@ -132,7 +132,7 @@ app.get('/health', (req, res) => {
 
 app.get('/ready', (req, res) => {
   const ready = isConnected && Boolean(sock) && !shuttingDown;
-  res.status(ready ? 200 : 503).json({ service: 'Spi_tech', ready, whatsapp: isConnected ? 'connected' : 'disconnected' });
+  res.status(ready ? 200 : 503).json({ service: 'Spytek', ready, whatsapp: isConnected ? 'connected' : 'disconnected' });
 });
 
 registerDeviceGateway(app, () => {
@@ -157,7 +157,7 @@ registerDashboardRoutes(
 );
 
 const server = app.listen(PORT, () => {
-  console.log(`Spi_tech server listening on port ${PORT}`);
+  console.log(`Spytek server listening on port ${PORT}`);
   void recordSpiTechEvent({ eventType: 'bot_started', scope: 'system', outcome: 'started', component: 'runtime' });
 });
 
@@ -185,7 +185,7 @@ const groupIntelligenceTimer = setInterval(async () => {
   try {
     const result = await processGroupIntelligenceSchedules(sock);
     if (result.reports || result.weeklyReports || result.reminders) {
-      console.info('Spi_tech group intelligence: prepared ' + result.reports + ' monthly report(s), sent ' + result.weeklyReports + ' weekly report(s) and ' + result.reminders + ' event reminder(s).');
+      console.info('Spytek group intelligence: prepared ' + result.reports + ' monthly report(s), sent ' + result.weeklyReports + ' weekly report(s) and ' + result.reminders + ' event reminder(s).');
     }
   } catch (error) {
     recordRuntimeError('Group intelligence scheduler', error);
@@ -204,7 +204,7 @@ const autonomyTimer = setInterval(async () => {
   try {
     const result = await processAutonomyCycle(sock);
     if (result.groupActions || result.statusPublished) {
-      console.info('Spi_tech autonomy: completed ' + result.groupActions + ' group action(s); status published=' + result.statusPublished + '.');
+      console.info('Spytek autonomy: completed ' + result.groupActions + ' group action(s); status published=' + result.statusPublished + '.');
     }
   } catch (error) {
     recordRuntimeError('Autonomous intelligence scheduler', error);
@@ -234,7 +234,7 @@ const proactiveCheckinTimer = setInterval(async () => {
   proactiveCheckinRunning = true;
   try {
     const sent = await processProactiveCheckins(sock);
-    if (sent) console.log(`Spi_tech sent ${sent} private inactivity check-in(s).`);
+    if (sent) console.log(`Spytek sent ${sent} private inactivity check-in(s).`);
   } catch (error) {
     recordRuntimeError('Proactive check-in scheduler', error);
   } finally {
@@ -307,7 +307,7 @@ const ownerGreetingTimer = setInterval(async () => {
     const ownerNumber = String(process.env.OWNER_PHONE_NUMBER || '').replace(/\D/g, '');
     if (ownerNumber.length < 7 || ownerNumber.length > 15) return;
     const sent = await processOwnerGreeting(sock, getOwnerChatJid(sock, ownerNumber));
-    if (sent) console.info('Spi_tech sent a personal owner greeting.');
+    if (sent) console.info('Spytek sent a personal owner greeting.');
   } catch (error) {
     recordRuntimeError('Owner greeting scheduler', error);
   } finally {
@@ -323,7 +323,7 @@ ownerGreetingTimer.unref?.();
 function scheduleReconnect(delay = null) {
   if (reconnectTimer || shuttingDown) return;
   const waitMs = Number.isFinite(delay) ? Math.max(1000, delay) : reconnectDelay(reconnectAttempts++);
-  console.log(`Spi_tech reconnect scheduled in ${Math.round(waitMs / 1000)}s.`);
+  console.log(`Spytek reconnect scheduled in ${Math.round(waitMs / 1000)}s.`);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     pairingCodeRequested = false;
@@ -342,7 +342,7 @@ async function startWhatsApp() {
   isStarting = true;
 
   try {
-    console.log('Starting Spi_tech WhatsApp connection...');
+    console.log('Starting Spytek WhatsApp connection...');
 
     let state;
     let saveCreds;
@@ -369,12 +369,12 @@ async function startWhatsApp() {
             onWait: () => {
               if (waitNoticeLogged) return;
               waitNoticeLogged = true;
-              console.info('Waiting for the previous Spi_tech process to release the WhatsApp session lock.');
+              console.info('Waiting for the previous Spytek process to release the WhatsApp session lock.');
             }
           }
         );
         if (!releaseWhatsAppInstanceLock) return;
-        console.info('Spi_tech acquired the exclusive WhatsApp session lock.');
+        console.info('Spytek acquired the exclusive WhatsApp session lock.');
       }
 
       const authState = await useSupabaseAuthState(globalThis.spiTechSupabasePool, './auth_info');
@@ -542,7 +542,7 @@ async function startWhatsApp() {
       if (connection === 'open') {
         reconnectAttempts = 0;
         isConnected = true;
-        console.log('Spi_tech WhatsApp connection: OPEN');
+        console.log('Spytek WhatsApp connection: OPEN');
         void currentSock.sendPresenceUpdate('available').catch((error) => console.warn('WhatsApp online presence update failed:', error.message));
         void recordSpiTechEvent({ eventType: 'connection_changed', scope: 'system', outcome: 'connected', component: 'whatsapp' });
       }
@@ -614,7 +614,7 @@ async function startWhatsApp() {
             outcome: status >= 4 ? 'read' : 'delivered',
             component: 'whatsapp_receipt'
           });
-          console.log('Spi_tech outgoing message status:', {
+          console.log('Spytek outgoing message status:', {
             id: update.key?.id,
             status
           });
@@ -694,7 +694,7 @@ startWhatsApp();
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`Spi_tech received ${signal}; shutting down cleanly.`);
+  console.log(`Spytek received ${signal}; shutting down cleanly.`);
   if (reconnectTimer) clearTimeout(reconnectTimer);
   clearInterval(proactiveCheckinTimer);
   clearInterval(mineCheckinTimer);
@@ -716,14 +716,14 @@ async function shutdown(signal) {
       try {
         activeSocket.end?.(new Error(`Process shutdown: ${signal}`));
       } catch (error) {
-        console.warn('Spi_tech socket shutdown warning:', error.message);
+        console.warn('Spytek socket shutdown warning:', error.message);
         clearTimeout(timeout);
         resolve();
       }
     });
   } else {
     try { activeSocket?.end?.(new Error(`Process shutdown: ${signal}`)); } catch (error) {
-      console.warn('Spi_tech socket shutdown warning:', error.message);
+      console.warn('Spytek socket shutdown warning:', error.message);
     }
   }
   sock = null;
@@ -733,9 +733,9 @@ async function shutdown(signal) {
     releaseWhatsAppInstanceLock = null;
     try {
       await release();
-      console.info('Spi_tech released the exclusive WhatsApp session lock.');
+      console.info('Spytek released the exclusive WhatsApp session lock.');
     } catch (error) {
-      console.warn('Spi_tech WhatsApp session lock release warning:', error.message);
+      console.warn('Spytek WhatsApp session lock release warning:', error.message);
     }
   }
   const closeServer = new Promise((resolve) => server.close(() => resolve()));
