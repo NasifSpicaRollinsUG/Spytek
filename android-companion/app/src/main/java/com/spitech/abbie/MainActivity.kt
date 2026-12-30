@@ -4153,7 +4153,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_SETTINGS = "com.spitech.abbie.extra.OPEN_SETTINGS"
-        private const val GATEWAY_BASE_URL = "https://spi-tech-5c59.onrender.com"
+        private const val GATEWAY_BASE_URL = "https://whatsapp-group-ai-u8y6.onrender.com"
         private const val DEVICE_KEY_ALIAS = "abbie_device_identity_v1"
         private const val PAIRED_DEVICE_ID = "paired_device_id"
         private const val REQUEST_LOCATION = 100
