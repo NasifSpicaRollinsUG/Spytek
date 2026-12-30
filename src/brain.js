@@ -465,7 +465,8 @@ const GEMINI_REQUEST_TIMEOUT_MS = Math.max(
 );
 
 async function requestGeminiModel(model, apiKey, payload, attempts = 2, { promptBudget = 'standard' } = {}) {
-  if (isProviderCoolingDown('gemini')) return { answer: null, retryable: false };
+  // Do not consult the provider-wide circuit breaker here: this function is also
+  // used for per-model fallbacks, which must remain callable after a primary failure.
   const safePayload = boundAIRequestPayload(payload, promptBudget);
   console.info('Spi_tech Gemini prompt budget: ' + estimateAIRequestCharacters(safePayload) + ' characters.');
   const url =
@@ -473,6 +474,7 @@ async function requestGeminiModel(model, apiKey, payload, attempts = 2, { prompt
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     let retryAfterMs = null;
+    console.info(`Spi_tech Gemini model attempt: model=${model}, attempt=${attempt}/${attempts}.`);
     try {
       const response = await fetch(url, {
         method: 'POST',
