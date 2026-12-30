@@ -1,7 +1,7 @@
 # Abbie Core Personality Foundation
 
 **Revision:** ABBIE-PERSONALITY-FOUNDATION-001  
-**Backend release:** Spi_tech 0.1.17  
+**Backend release:** Spytek 0.1.17  
 **Status:** Extensible baseline
 
 ## Purpose
