@@ -643,14 +643,15 @@ async function startWhatsApp() {
       await Promise.all(incoming.map(async (message) => {
         void queueCloudMemoryMessage(createIncomingMessageArchiveRecord(message))
           .catch((archiveError) => console.warn('Incoming cloud archive queue failed:', archiveError.message));
+        const chatJid = message.key?.remoteJid;
+        let presenceStarted = false;
         try {
-          // Explicitly acknowledge incoming messages so WhatsApp can show blue read ticks.
-          if (message.key?.id && typeof currentSock.readMessages === 'function') {
-            await currentSock.readMessages([message.key]).catch((receiptError) => {
-              console.warn('WhatsApp read receipt failed:', receiptError.message);
-            });
+          // Show that Spytek has started handling the incoming message.
+          if (chatJid && typeof currentSock.sendPresenceUpdate === 'function') {
+            await currentSock.sendPresenceUpdate('composing', chatJid);
+            presenceStarted = true;
           }
-          const ownerNumber = String(process.env.OWNER_PHONE_NUMBER || '').replace(/\D/g, '');
+          const ownerNumber = String(process.env.OWNER_PHONE_NUMBER || '').replace(/\\D/g, '');
           const ownerChatJid = findOwnerPrivateChatJid(message, ownerNumber);
           if (ownerChatJid) {
             currentSock.spiTechOwnerChatJid = ownerChatJid;
@@ -659,6 +660,21 @@ async function startWhatsApp() {
           await handleMessage(currentSock, message);
         } catch (error) {
           recordRuntimeError('Message handling', error);
+        } finally {
+          // Mark the message read after Spytek has finished processing it.
+          if (message.key?.id && typeof currentSock.readMessages === 'function') {
+            try {
+              await currentSock.readMessages([message.key]);
+              console.info('WhatsApp read receipt sent for incoming message.');
+            } catch (receiptError) {
+              console.warn('WhatsApp read receipt failed:', receiptError.message);
+            }
+          }
+          if (presenceStarted && chatJid && typeof currentSock.sendPresenceUpdate === 'function') {
+            void currentSock.sendPresenceUpdate('paused', chatJid).catch((presenceError) => {
+              console.warn('WhatsApp presence reset failed:', presenceError.message);
+            });
+          }
         }
       }));
     });
