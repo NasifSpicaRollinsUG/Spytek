@@ -131,13 +131,13 @@ export async function recordSpiTechEvent(input) {
     if (Date.now() - lastMonitoringCleanupAt > 24 * 60 * 60 * 1000) {
       lastMonitoringCleanupAt = Date.now();
       void db.query("DELETE FROM public.spi_tech_monitoring_events WHERE created_at < now() - interval '90 days'")
-        .catch((error) => console.warn('Spi_tech monitoring retention cleanup failed:', error.message));
+        .catch((error) => console.warn('Spytek monitoring retention cleanup failed:', error.message));
     }
     return true;
   } catch (error) {
     if (Date.now() - lastMonitoringStorageWarningAt > 60 * 1000) {
       lastMonitoringStorageWarningAt = Date.now();
-      console.warn('Spi_tech monitoring storage is unavailable:', error.message);
+      console.warn('Spytek monitoring storage is unavailable:', error.message);
     }
     return false;
   }
@@ -237,7 +237,7 @@ export function registerDeviceGateway(app, getRuntimeSnapshot = () => ({})) {
       `);
       const row = counts.rows[0] || {};
       return res.json({
-        service: 'Spi_tech',
+        service: 'Spytek',
         connection: snapshot.isConnected ? 'connected' : 'disconnected',
         starting: Boolean(snapshot.isStarting),
         uptimeSeconds: Math.max(0, Math.floor(Number(snapshot.uptimeSeconds) || 0)),
@@ -267,8 +267,8 @@ export function registerDeviceGateway(app, getRuntimeSnapshot = () => ({})) {
         sampledAt: new Date().toISOString()
       });
     } catch (error) {
-      console.error('Spi_tech live monitoring failed:', error.message);
-      return res.status(503).json({ error: 'Spi_tech live metrics are temporarily unavailable.' });
+      console.error('Spytek live monitoring failed:', error.message);
+      return res.status(503).json({ error: 'Spytek live metrics are temporarily unavailable.' });
     }
   });
 
@@ -283,7 +283,7 @@ export function registerDeviceGateway(app, getRuntimeSnapshot = () => ({})) {
         server: { startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString() }
       });
     } catch (error) {
-      console.error('Spi_tech monitoring version lookup failed:', error.message);
+      console.error('Spytek monitoring version lookup failed:', error.message);
       return res.status(503).json({ error: 'Monitoring version information is temporarily unavailable.' });
     }
   });
@@ -327,7 +327,7 @@ export function registerDeviceGateway(app, getRuntimeSnapshot = () => ({})) {
         }
       });
     } catch (error) {
-      console.error('Spi_tech monitoring summary failed:', error.message);
+      console.error('Spytek monitoring summary failed:', error.message);
       return res.status(503).json({ error: 'Monitoring summary is temporarily unavailable.' });
     }
   });
@@ -360,7 +360,7 @@ export function registerDeviceGateway(app, getRuntimeSnapshot = () => ({})) {
         }))
       });
     } catch (error) {
-      console.error('Spi_tech monitoring events failed:', error.message);
+      console.error('Spytek monitoring events failed:', error.message);
       return res.status(503).json({ error: 'Monitoring activity records are temporarily unavailable.' });
     }
   });
@@ -431,7 +431,7 @@ export function registerDeviceGateway(app, getRuntimeSnapshot = () => ({})) {
         }))
       });
     } catch (error) {
-      console.error('Spi_tech monitoring report failed:', error.message);
+      console.error('Spytek monitoring report failed:', error.message);
       return res.status(503).json({ error: 'Monitoring report is temporarily unavailable.' });
     }
   });
