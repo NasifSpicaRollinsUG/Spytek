@@ -1,8 +1,6 @@
 import { getGroup, getGroupRuntimeContext, getBotSettings, getPersonalLearning, getHumanMirrorState, updateHumanMirrorState, getMineArchiveConversationContext } from './store.js';
 import { getRelevantLearningFromGroup } from './learning.js';
 import { performance } from 'node:perf_hooks';
-import { bluntComeback, localConversationReply } from './local-engine.js';
-import { createHumanResponse } from './human-response-engine.js';
 import { PERSONAL_STYLE_PROFILE } from './personal-profile.js';
 import { ABBIE_PERSONA_INSTRUCTIONS } from './abbie-identity.js';
 import { ABBIE_CHARACTER_PROFILE_INSTRUCTIONS } from './abbie-character-profile.js';
@@ -455,32 +453,9 @@ function planFallback(text, chatId) {
   return 'No plan has been discussed here yet. Which plan?';
 }
 
-function fallback(text, mood, chatId = null) {
-  const value = String(text || '').trim().toLowerCase();
-  const blunt = bluntComeback(value);
-  if (blunt) return blunt;
-  const localReply = localConversationReply(text, mood);
-  if (localReply) return localReply;
-  const planReply = planFallback(value, chatId);
-  if (planReply) return planReply;
-  if (/\b(who (made|created|built) you|who is your creator|who owns you)\b/.test(value)) {
-    return 'I was created by Nasif Spica Rollins.';
-  }
-
-  if (/^(hi|hello|hey|yo)\b/.test(value)) {
-    return `Hey 😄 what's up?`;
-  }
-  if (/\bwho are you\b/.test(value)) {
-    return `I'm ${botName} — here to help the group 😄`;
-  }
-  if (/\b(thank you|thanks)\b/.test(value)) return 'Anytime 😄';
-  if (mood === 'possibly urgent') {
-    return 'If someone is in danger rn, get nearby help or contact emergency services.';
-  }
-  if (mood === 'possibly upset or seeking support') {
-    return 'I hear you. Want to talk about it?' ;
-  }
-  return 'I’m having trouble connecting right now. Please try again shortly.';
+function fallback() {
+  // Do not invent a canned conversational answer when all reasoning providers fail.
+  return 'I’m temporarily unable to complete the reasoning request. Please try again shortly.';
 }
 
 const RETRYABLE_GEMINI_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
@@ -978,22 +953,8 @@ export async function think(
   if (now - last < 3000) return null;
   groupCooldowns.set(groupId, now);
 
-  const groupHumanResponse = createHumanResponse(text, {
-    transcript: recentContext.get(groupId) || []
-  });
-  if (!voiceRequested && !socialContext && groupHumanResponse && !ownerTeachingContext) {
-    rememberBotReply(groupId, groupHumanResponse.reply);
-    return groupHumanResponse.reply;
-  }
-  const blunt = bluntComeback(text);
-  if (!voiceRequested && !socialContext && blunt && !ownerTeachingContext) { rememberBotReply(groupId, blunt); return blunt; }
-  // Flirting and other nuanced social replies go through the conversational model.
-  // Do not call a removed local helper here: an undefined reference aborts the
-  // entire group turn before provider generation can begin.
-  const localReply = localConversationReply(text, detectMood(text));
-  if (!voiceRequested && !socialContext && localReply && !ownerTeachingContext) { rememberBotReply(groupId, localReply); return localReply; }
-  const planReply = planFallback(text, groupId);
-  if (!voiceRequested && !socialContext && planReply && !ownerTeachingContext) { rememberBotReply(groupId, planReply); return planReply; }
+  // Every user-facing group message proceeds through the full AI reasoning pipeline.
+  // Local phrase matchers and canned responses must never pre-empt model reasoning.
 
   const mood = detectMood(text);
 
@@ -1517,18 +1478,8 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     const privateResearchRequest = !isMine
       ? (parseExplicitResearchIntent(text) || ((shouldSelfResearch(text) || shouldAbbieResearchQuestion(text)) ? { query: text, automatic: true } : null))
       : null;
-    const localHumanResponse = !voiceRequested && !isMine && !privateResearchRequest && !ownerTeachingContext
-      ? createHumanResponse(text, {
-          transcript: turn.transcript,
-          continuity: turn.continuity,
-          lessons: conversationalLessons,
-          timeContext: localTimeContext,
-          persona
-        })
-      : null;
-    if (localHumanResponse) {
-      initialGeneration = { text: JSON.stringify({ reply: localHumanResponse.reply }), engine: 'humanResponse' };
-    } else if (privateResearchRequest) {
+    // Private conversational turns also use the selected AI reasoning provider.
+    if (privateResearchRequest) {
       privateResearchCompleted = true;
       await onResearchProgress?.({ stage: 'understanding' });
       await onResearchProgress?.({ stage: 'thinking' });
