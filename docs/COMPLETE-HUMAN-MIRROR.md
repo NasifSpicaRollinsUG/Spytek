@@ -1,4 +1,4 @@
-# Spi_tech Complete Human Mirror — Continuous Experience
+# Spytek Complete Human Mirror — Continuous Experience
 
 Revision: REV-019-HUMAN-MIRROR-CONTINUOUS-EXPERIENCE  
 Release: 0.1.34
