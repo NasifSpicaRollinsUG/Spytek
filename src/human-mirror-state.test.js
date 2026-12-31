@@ -221,3 +221,34 @@ test('ordinary repeated interaction gradually builds familiarity without manufac
   assert.equal(state.relationship.trust, 50);
   assert.equal(state.relationship.affection, 0);
 });
+
+test('Abbie everyday conversational state is reasoned, evidence-backed, temporary, and independent of Mine', () => {
+  const now = Date.now();
+  const empty = createEmptyHumanMirrorSelfModel();
+  assert.equal(empty.everydayState, null);
+  const model = mergeHumanMirrorSelfModelUpdate(empty, {
+    everydayState: {
+      description: 'feeling a little sleepy and ready for a quiet chat',
+      evidenceBasis: 'a considered character-state judgement from recent conversational context',
+      confidence: 0.86
+    }
+  }, now);
+  assert.equal(model.everydayState.description, 'feeling a little sleepy and ready for a quiet chat');
+  assert.equal(model.everydayState.expiresAt, now + 6 * 60 * 60 * 1000);
+  assert.match(formatHumanMirrorSelfModelContext(model), /feeling a little sleepy/);
+  const invalid = mergeHumanMirrorSelfModelUpdate(empty, {
+    everydayState: {
+      description: 'hungry',
+      evidenceBasis: 'just a fixed time-of-day trigger',
+      confidence: 0.5
+    }
+  }, now);
+  assert.equal(invalid.everydayState, null);
+  const expired = normalizeHumanMirrorSelfModel({
+    ...model,
+    everydayState: { ...model.everydayState, observedAt: now - 7 * 60 * 60 * 1000, expiresAt: now - 1 }
+  });
+  assert.equal(expired.everydayState, null);
+  const cleared = mergeHumanMirrorSelfModelUpdate(model, { everydayState: null }, now + 1000);
+  assert.equal(cleared.everydayState, null);
+});
