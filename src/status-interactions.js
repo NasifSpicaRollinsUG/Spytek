@@ -43,7 +43,7 @@ export function parseStatusInteractionDecision(raw, { kind = 'personal', hasCont
   if (action === 'both') {
     if (reaction && reply) return { action, reaction, reply };
     if (reaction) return { action: 'react', reaction };
-    if (reply) return { action: 'reply', reply };
+    return { action: 'none' };
   }
   return { action: 'none' };
 }
