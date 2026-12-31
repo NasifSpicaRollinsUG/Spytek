@@ -1,18 +1,10 @@
-import {
-  createCipheriv, createDecipheriv, createHmac, hkdfSync,
-  randomBytes, scrypt as scryptCallback, timingSafeEqual
-} from 'node:crypto';
+import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { Pool } from 'pg';
 import { notifyOwnerOfPersonalQuestion, notifyOwnerOfVaultKeyRequest } from './owner-inbox.js';
 
 const scrypt = promisify(scryptCallback);
 const VAULT_NAMES = Object.freeze(['nursery', 'secondary', 'primary']);
-const VAULT_ENV = Object.freeze({
-  nursery: 'PERSONAL_VAULT_NURSERY_KEY',
-  secondary: 'PERSONAL_VAULT_SECONDARY_KEY',
-  primary: 'PERSONAL_VAULT_PRIMARY_KEY'
-});
 const KEY_PREFIX = 'sv_';
 const PENDING_TTL_MS = 5 * 60 * 1000;
 const MAX_KEY_ATTEMPTS = 5;
@@ -27,14 +19,10 @@ const normalizeText = (value) => String(value || '').normalize('NFKC').toLocaleL
 const uuid = () => randomBytes(16).toString('hex');
 
 function getVaultKeys(vault) {
-  const envName = VAULT_ENV[vault];
-  if (!envName) throw new Error('Unknown vault.');
-  const raw = process.env[envName];
-  if (!raw) throw new Error('This vault is not configured.');
-  const master = Buffer.from(raw, 'base64');
-  if (master.length !== 32) throw new Error(envName + ' must be a base64-encoded 32-byte random key.');
-  const derived = Buffer.from(hkdfSync('sha256', master, Buffer.from('spi-tech-personal-vault-v1'), Buffer.from(vault), 64));
-  return { encryption: derived.subarray(0, 32), identity: derived.subarray(32, 64) };
+  if (!VAULT_NAMES.includes(vault)) throw new Error('Unknown vault.');
+  const secret = String(process.env.DATABASE_URL || '').trim();
+  if (!secret) throw new Error('The persistent database is unavailable.');
+  return { identity: createHmac('sha256', secret).update('spi-tech-personal-vault-identity:' + vault).digest() };
 }
 
 function getPool() {
@@ -53,13 +41,15 @@ async function ensureSchema() {
   if (!schemaReady) {
     schemaReady = (async () => {
       const db = getPool();
-      await db.query("CREATE TABLE IF NOT EXISTS public.spi_tech_private_vault_records (id text PRIMARY KEY, vault text NOT NULL CHECK (vault IN ('nursery','secondary','primary')), ciphertext bytea NOT NULL, nonce bytea NOT NULL, auth_tag bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now())");
+      await db.query("CREATE TABLE IF NOT EXISTS public.spi_tech_private_vault_records (id text PRIMARY KEY, vault text NOT NULL CHECK (vault IN ('nursery','secondary','primary')), ciphertext bytea, nonce bytea, auth_tag bytea, record_data jsonb, created_at timestamptz NOT NULL DEFAULT now())");
       await db.query("CREATE TABLE IF NOT EXISTS public.spi_tech_private_vault_keys (id text PRIMARY KEY, vault text NOT NULL CHECK (vault IN ('nursery','secondary','primary')), contact_hash text NOT NULL, salt bytea NOT NULL, key_hash bytea NOT NULL, revoked_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (vault, contact_hash))");
       await db.query("CREATE TABLE IF NOT EXISTS public.spi_tech_private_vault_audit (id text PRIMARY KEY, vault text NOT NULL CHECK (vault IN ('nursery','secondary','primary')), actor_hash text NOT NULL, record_hash text NOT NULL, outcome text NOT NULL CHECK (outcome IN ('key_created','key_revoked','record_added','record_removed','access_granted','access_denied')), created_at timestamptz NOT NULL DEFAULT now())");
+      await db.query('ALTER TABLE public.spi_tech_private_vault_records ADD COLUMN IF NOT EXISTS record_data jsonb');
+      await db.query('ALTER TABLE public.spi_tech_mine_personal_archive ADD COLUMN IF NOT EXISTS archive_data jsonb');
       await db.query('CREATE INDEX IF NOT EXISTS spi_tech_private_vault_records_vault_idx ON public.spi_tech_private_vault_records (vault)');
       await db.query('CREATE INDEX IF NOT EXISTS spi_tech_private_vault_keys_contact_idx ON public.spi_tech_private_vault_keys (contact_hash, vault)');
       await db.query('CREATE INDEX IF NOT EXISTS spi_tech_private_vault_audit_time_idx ON public.spi_tech_private_vault_audit (created_at DESC)');
-      await db.query("CREATE TABLE IF NOT EXISTS public.spi_tech_mine_personal_archive (id text PRIMARY KEY, source_vault text NOT NULL CHECK (source_vault IN ('nursery','secondary','primary')), source_record_id text NOT NULL, ciphertext bytea NOT NULL, nonce bytea NOT NULL, auth_tag bytea NOT NULL, copied_at timestamptz NOT NULL DEFAULT now(), UNIQUE (source_vault, source_record_id))");
+      await db.query("CREATE TABLE IF NOT EXISTS public.spi_tech_mine_personal_archive (id text PRIMARY KEY, source_vault text NOT NULL CHECK (source_vault IN ('nursery','secondary','primary')), source_record_id text NOT NULL, ciphertext bytea, nonce bytea, auth_tag bytea, archive_data jsonb, copied_at timestamptz NOT NULL DEFAULT now(), UNIQUE (source_vault, source_record_id))");
       await db.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_personal_archive_copied_idx ON public.spi_tech_mine_personal_archive (copied_at DESC)');
     })().catch((error) => {
       schemaReady = null;
@@ -69,45 +59,14 @@ async function ensureSchema() {
   await schemaReady;
 }
 
-function encryptRecord(vault, record) {
-  const { encryption } = getVaultKeys(vault);
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', encryption, nonce);
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(record), 'utf8'), cipher.final()]);
-  return { ciphertext, nonce, authTag: cipher.getAuthTag() };
+function readVaultRecord(vault, row) {
+  if (!row?.record_data) throw new Error('This legacy vault record is preserved but is not readable by this version.');
+  return row.record_data;
 }
 
-function decryptRecord(vault, row) {
-  const { encryption } = getVaultKeys(vault);
-  const decipher = createDecipheriv('aes-256-gcm', encryption, row.nonce);
-  decipher.setAuthTag(row.auth_tag);
-  const plaintext = Buffer.concat([decipher.update(row.ciphertext), decipher.final()]).toString('utf8');
-  return JSON.parse(plaintext);
-}
-
-function getMinePersonalArchiveKey() {
-  const raw = String(process.env.MINE_ARCHIVE_ENCRYPTION_KEY || '').trim();
-  if (!/^[a-fA-F0-9]{64}$/.test(raw)) throw new Error('Mine Personal Archive requires the existing MINE_ARCHIVE_ENCRYPTION_KEY (a 32-byte key encoded as 64 hexadecimal characters).');
-  // HKDF domain separation keeps the personal archive key independent from
-  // the full-chat archive key without requiring another operator-managed secret.
-  return Buffer.from(hkdfSync(
-    'sha256',
-    Buffer.from(raw, 'hex'),
-    Buffer.from('spi-tech-mine-archive-key-v1'),
-    Buffer.from('personal-information'),
-    32
-  ));
-}
-function encryptMinePersonalArchiveRecord(record) {
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', getMinePersonalArchiveKey(), nonce);
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(record), 'utf8'), cipher.final()]);
-  return { ciphertext, nonce, authTag: cipher.getAuthTag() };
-}
-function decryptMinePersonalArchiveRecord(row) {
-  const decipher = createDecipheriv('aes-256-gcm', getMinePersonalArchiveKey(), row.nonce);
-  decipher.setAuthTag(row.auth_tag);
-  return JSON.parse(Buffer.concat([decipher.update(row.ciphertext), decipher.final()]).toString('utf8'));
+function readMinePersonalArchiveRecord(row) {
+  if (!row?.archive_data) throw new Error('This legacy Mine Personal Archive record is preserved but is not readable by this version.');
+  return row.archive_data;
 }
 function contactHashes(vault, aliases = []) {
   const { identity } = getVaultKeys(vault);
@@ -145,12 +104,12 @@ export async function addVaultRecord(vault, label, aliases, value, ownerAliases 
   const cleanValue = String(value || '').trim();
   if (!cleanLabel || !cleanAliases.length || !cleanValue) throw new Error('A label, at least one matching phrase, and a value are required.');
   if (cleanValue.length > 12000) throw new Error('Vault entries are limited to 12,000 characters.');
-  const encrypted = encryptRecord(vault, { label: cleanLabel, aliases: cleanAliases, value: cleanValue });
+  const record = { label: cleanLabel, aliases: cleanAliases, value: cleanValue };
   const id = uuid();
   await ensureSchema();
   await getPool().query(
-    'INSERT INTO public.spi_tech_private_vault_records (id, vault, ciphertext, nonce, auth_tag) VALUES ($1,$2,$3,$4,$5)',
-    [id, vault, encrypted.ciphertext, encrypted.nonce, encrypted.authTag]
+    'INSERT INTO public.spi_tech_private_vault_records (id, vault, record_data) VALUES ($1,$2,$3::jsonb)',
+    [id, vault, JSON.stringify(record)]
   );
   await audit(vault, ownerAliases, id, 'record_added');
   return { id, label: cleanLabel };
@@ -161,43 +120,41 @@ export async function listVaultRecords(vault) {
   if (!isVaultName(vault)) throw new Error('Choose nursery, secondary, or primary.');
   await ensureSchema();
   const result = await getPool().query(
-    'SELECT id, ciphertext, nonce, auth_tag FROM public.spi_tech_private_vault_records WHERE vault = $1 ORDER BY created_at DESC',
+    'SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1 ORDER BY created_at DESC',
     [vault]
   );
-  return result.rows.map((row) => ({ id: row.id, label: decryptRecord(vault, row).label }));
+  return result.rows.map((row) => ({ id: row.id, label: readVaultRecord(vault, row).label }));
 }
 
 export async function copyVaultRecordsToMinePersonalArchive() {
-  getMinePersonalArchiveKey();
   await ensureSchema();
   const db = getPool();
   let copied = 0, alreadyCopied = 0;
   for (const vault of VAULT_NAMES) {
-    const source = await db.query('SELECT id, ciphertext, nonce, auth_tag FROM public.spi_tech_private_vault_records WHERE vault = $1 ORDER BY created_at ASC', [vault]);
+    const source = await db.query('SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1 ORDER BY created_at ASC', [vault]);
     for (const row of source.rows) {
-      const record = decryptRecord(vault, row);
-      const encrypted = encryptMinePersonalArchiveRecord({ label: record.label, aliases: record.aliases, value: record.value, sourceVault: vault, sourceRecordId: row.id, copiedAt: new Date().toISOString() });
-      const inserted = await db.query('INSERT INTO public.spi_tech_mine_personal_archive (id, source_vault, source_record_id, ciphertext, nonce, auth_tag) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (source_vault, source_record_id) DO NOTHING RETURNING id', [uuid(), vault, row.id, encrypted.ciphertext, encrypted.nonce, encrypted.authTag]);
+      const record = readVaultRecord(vault, row);
+      const archive = { label: record.label, aliases: record.aliases, value: record.value, sourceVault: vault, sourceRecordId: row.id, copiedAt: new Date().toISOString() };
+      const inserted = await db.query('INSERT INTO public.spi_tech_mine_personal_archive (id, source_vault, source_record_id, archive_data) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT (source_vault, source_record_id) DO NOTHING RETURNING id', [uuid(), vault, row.id, JSON.stringify(archive)]);
       if (inserted.rowCount) copied += 1; else alreadyCopied += 1;
     }
   }
   return { copied, alreadyCopied, total: copied + alreadyCopied };
 }
 export async function listMinePersonalArchiveRecords() {
-  getMinePersonalArchiveKey();
   await ensureSchema();
-  const result = await getPool().query('SELECT id, source_vault, source_record_id, ciphertext, nonce, auth_tag, copied_at FROM public.spi_tech_mine_personal_archive ORDER BY copied_at DESC');
-  return result.rows.map(row => ({ id: row.id, sourceVault: row.source_vault, label: decryptMinePersonalArchiveRecord(row).label, copiedAt: row.copied_at }));
+  const result = await getPool().query('SELECT id, source_vault, source_record_id, archive_data, copied_at FROM public.spi_tech_mine_personal_archive ORDER BY copied_at DESC');
+  return result.rows.map(row => ({ id: row.id, sourceVault: row.source_vault, label: readMinePersonalArchiveRecord(row).label, copiedAt: row.copied_at }));
 }
 export async function removeVaultRecord(vault, label, ownerAliases = []) {
   vault = String(vault || '').toLowerCase();
   if (!isVaultName(vault)) throw new Error('Choose nursery, secondary, or primary.');
   await ensureSchema();
   const result = await getPool().query(
-    'SELECT id, ciphertext, nonce, auth_tag FROM public.spi_tech_private_vault_records WHERE vault = $1',
+    'SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1',
     [vault]
   );
-  const target = result.rows.find((row) => normalizeText(decryptRecord(vault, row).label) === normalizeText(label));
+  const target = result.rows.find((row) => normalizeText(readVaultRecord(vault, row).label) === normalizeText(label));
   if (!target) return false;
   await getPool().query('DELETE FROM public.spi_tech_private_vault_records WHERE id = $1', [target.id]);
   for (const [key, pending] of pendingQuestions) if (pending.recordId === target.id) pendingQuestions.delete(key);
@@ -226,7 +183,7 @@ export async function createVaultAccessKey(vault, ownerAliases = [], customPassw
   try {
     await client.query('BEGIN');
     // A vault has one shared password. Replacing it revokes every older
-    // contact-specific or shared password without changing encrypted records.
+    // contact-specific or shared password without changing records.
     await client.query(
       'UPDATE public.spi_tech_private_vault_keys SET revoked_at = now() WHERE vault = $1 AND revoked_at IS NULL',
       [vault]
@@ -277,7 +234,7 @@ async function findMinePersonalArchiveQuestion(question) {
   );
   const paddedQuestion = ' ' + normalized + ' ';
   const matches = result.rows
-    .map((row) => ({ row, record: decryptMinePersonalArchiveRecord(row) }))
+    .map((row) => ({ row, record: readMinePersonalArchiveRecord(row) }))
     .filter(({ record }) => Array.isArray(record.aliases) && record.aliases.some((alias) => paddedQuestion.includes(' ' + alias + ' ')));
   if (matches.length > 1) return { ambiguous: true };
   return matches[0] || null;
@@ -290,11 +247,11 @@ async function findQuestionRecord(question) {
   const matches = [];
   for (const vault of VAULT_NAMES) {
     const result = await getPool().query(
-      'SELECT id, ciphertext, nonce, auth_tag FROM public.spi_tech_private_vault_records WHERE vault = $1',
+      'SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1',
       [vault]
     );
     for (const row of result.rows) {
-      const record = decryptRecord(vault, row);
+      const record = readVaultRecord(vault, row);
       const paddedQuestion = ' ' + normalized + ' ';
       if (record.aliases.some((alias) => paddedQuestion.includes(' ' + alias + ' '))) matches.push({ vault, id: row.id, record });
     }
@@ -388,14 +345,14 @@ export async function handleVaultIncomingMessage(sock, message, { replyJid, alia
     }
     failedAttempts.delete(primary);
     const result = await getPool().query(
-      'SELECT id, ciphertext, nonce, auth_tag FROM public.spi_tech_private_vault_records WHERE id = $1 AND vault = $2',
+      'SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE id = $1 AND vault = $2',
       [pendingVerification.recordId, pendingVerification.vault]
     );
     if (!result.rows[0]) {
       await sock.sendMessage(replyJid, { text: 'That information is no longer available.' });
       return true;
     }
-    const record = decryptRecord(pendingVerification.vault, result.rows[0]);
+    const record = readVaultRecord(pendingVerification.vault, result.rows[0]);
     await audit(pendingVerification.vault, keys, pendingVerification.recordId, 'access_granted');
     await sock.sendMessage(replyJid, { text: record.value });
     return true;
@@ -407,7 +364,7 @@ export async function handleVaultIncomingMessage(sock, message, { replyJid, alia
     try { getVaultKeys(vault); return true; } catch { return false; }
   });
   if (!allVaultsReady && isOwnerPersonalQuestion(text)) {
-    await notifyOwnerOfPersonalQuestion(sock, message, { text, chatType: 'private', reason: 'The independent vault encryption keys are not all configured.' });
+    await notifyOwnerOfPersonalQuestion(sock, message, { text, chatType: 'private', reason: 'The database identity context is not available.' });
     await sock.sendMessage(replyJid, { text: 'I do not have an approved answer to that personal question. Please ask Spica directly.' });
     return true;
   }
@@ -488,7 +445,7 @@ export async function handlePersonalVaultOwnerCommand(sock, replyJid, commandTex
     }
     if (/^copy-to-mine$/i.test(rest)) {
       const result = await copyVaultRecordsToMinePersonalArchive();
-      await sock.sendMessage(replyJid, { text: 'Mine Personal Archive copy complete.\nCopied: ' + result.copied + '\nAlready present: ' + result.alreadyCopied + '\nTotal source records checked: ' + result.total + '\n\nThe original records remain in Abbie Vaults. Both copies are encrypted independently.' });
+      await sock.sendMessage(replyJid, { text: 'Mine Personal Archive copy complete.\nCopied: ' + result.copied + '\nAlready present: ' + result.alreadyCopied + '\nTotal source records checked: ' + result.total + '\n\nThe original records remain in Abbie Vaults. The copies are stored as readable JSON records.' });
       return true;
     }
     if (/^mine-archive\s+list$/i.test(rest)) {
