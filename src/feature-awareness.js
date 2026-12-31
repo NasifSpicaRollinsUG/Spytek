@@ -81,7 +81,12 @@ export async function trackFeatureAwarenessUser(value, now = Date.now()) {
   return true;
 }
 
-export async function setGlobalFeatureAnnouncementsEnabled(enabled) {\n  await updateBotSettings((current) => ({ ...current, featureAnnouncementsEnabled: Boolean(enabled) }));\n  return Boolean(enabled);\n}\n\nexport async function setFeatureAwarenessOptOut(value, optedOut) {
+export async function setGlobalFeatureAnnouncementsEnabled(enabled) {\n  await updateBotSettings((current) => ({ ...current, featureAnnouncementsEnabled: Boolean(enabled) }));\n  return Boolean(enabled);\n}\n\nexport async function setGlobalFeatureAnnouncementsEnabled(enabled) {
+  await updateBotSettings((current) => ({ ...current, featureAnnouncementsEnabled: Boolean(enabled) }));
+  return Boolean(enabled);
+}
+
+export async function setFeatureAwarenessOptOut(value, optedOut) {
   const jid = normalizeJid(value);
   if (!jid) return false;
   await trackFeatureAwarenessUser(jid);
