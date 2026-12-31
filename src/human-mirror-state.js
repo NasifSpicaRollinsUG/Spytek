@@ -448,6 +448,12 @@ export function formatHumanMirrorSelfModelContext(value, personaLabel = 'Abbie')
   ].join('\n');
 }
 
+export function normalizeHumanMirrorRecord(scopeKey, value) {
+  return String(scopeKey || '').startsWith('self:')
+    ? normalizeHumanMirrorSelfModel(value)
+    : normalizeHumanMirrorState(value);
+}
+
 export function deriveHumanMirrorScopeKey({ conversationId, participantId = null, scope = 'private', persona = 'abbie' } = {}) {
   const conversation = String(conversationId || '').trim();
   const participant = participantId == null ? '' : String(participantId).trim();
