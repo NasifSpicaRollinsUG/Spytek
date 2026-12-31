@@ -16,7 +16,7 @@ The Complete Human Mirror is a behavioural architecture for natural, coherent, h
 5. The parser separates the user-facing reply from the optional update. The WhatsApp recipient never receives the metadata.
 6. The state merger accepts only allow-listed fields and evidence levels. Durable observations require explicit, repeated, or corrected evidence and confidence of at least 0.75. Reasoning stances require a stated evidence basis and confidence of at least 0.70.
 7. Emotional cues are treated as uncertain short-term context and expire after 24 hours. Observation, style, open-thread, and stance lists are bounded.
-8. The state is encrypted with AES-256-GCM and stored in a dedicated indexed spi_tech_human_mirror_state table in the existing PostgreSQL database. The lookup key is an HMAC of the conversation scope. The raw WhatsApp JID and message transcript are not written into the Human Mirror state record.
+8. The state is stored as a plaintext JSON payload in the dedicated indexed spi_tech_human_mirror_state table in the existing PostgreSQL database. The lookup key is an HMAC of the conversation scope. The raw WhatsApp JID and message transcript are not written into the Human Mirror state record.
 
 ## State model
 
@@ -37,15 +37,15 @@ Relationship state is scoped to a conversation; the shared self-model is stored 
 - Sensitive categories, credentials, phone numbers, email addresses, and unsupported inferences are rejected before persistence.
 - The existing Cloud Monster Memory archive remains the permanent message record. The Human Mirror profile is a separate compact behavioural index, not a replacement for the archive.
 - One compact indexed state table is added to the existing PostgreSQL database. No new database provider, paid service, environment variable, dependency, WhatsApp auth, group permission, or research-on-request behaviour is introduced.
-- Encryption uses CLOUD_MEMORY_ENCRYPTION_KEY when configured, otherwise the existing DATABASE_URL as a server-side key source. If neither is available, durable Human Mirror state is disabled rather than written in plaintext.
+- Application-managed encryption has been removed. New Human Mirror state is stored as readable JSON in PostgreSQL. Legacy encrypted_state values remain in their original column and are not decrypted or overwritten. The DATABASE_URL is used only as the secret input to the scope HMAC.
 
 ## Verification boundary
 
-Unit tests cover envelope parsing, evidence thresholds, sensitive-data filtering, emotional expiry, state scoping, pseudonymisation, and authenticated encryption. CI must pass before merge. Live WhatsApp tests must still verify that state is actually written and loaded across separate messages and a service restart.
+Unit tests cover envelope parsing, evidence thresholds, sensitive-data filtering, emotional expiry, state scoping, pseudonymisation, and scope-HMAC hashing. CI must pass before merge. Live WhatsApp tests must still verify that state is actually written and loaded across separate messages and a service restart.
 
 This layer makes persistent behavioural continuity possible. It does not create consciousness, biological emotions, a human body, or independent offline agency by itself.
 
 
 ## Persona separation and capability reuse
 
-The Human Mirror behavioural instructions and encrypted state engine are reusable infrastructure, not a shared personal memory. Mine retains its dedicated relationship-specific archive, pairing, preferences, and identity. Abbie may use general capabilities inspired by Mine—such as bounded chronological awareness and cautious routine-pattern detection—only against Abbie's own authorized private conversation context. These features do not import Mine's records, identity, or relationship assumptions.
+The Human Mirror behavioural instructions and state engine are reusable infrastructure, not a shared personal memory. Mine retains its dedicated relationship-specific archive, pairing, preferences, and identity. Abbie may use general capabilities inspired by Mine—such as bounded chronological awareness and cautious routine-pattern detection—only against Abbie's own authorized private conversation context. These features do not import Mine's records, identity, or relationship assumptions.
