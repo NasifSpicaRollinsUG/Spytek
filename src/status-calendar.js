@@ -1,6 +1,6 @@
 // Curated fixed-date observances relevant to Uganda and a broad international audience.
-// Movable religious dates are deliberately excluded: they must be supplied from a
-// verified current-year calendar rather than guessed from a recurring month/day.
+ // Movable religious dates are deliberately excluded: they must be supplied from a
+ // verified current-year calendar rather than guessed from a recurring month/day.
 export const ANNUAL_STATUS_OBSERVANCES = Object.freeze([
   { date: '01-01', name: "New Year's Day", scope: 'International', context: 'A fresh-year reflection and hopeful beginning.' },
   { date: '01-26', name: 'Liberation Day', scope: 'Uganda', context: 'A national day in Uganda; keep the tone respectful and non-partisan.' },
@@ -24,9 +24,7 @@ export const ANNUAL_STATUS_OBSERVANCES = Object.freeze([
 ]);
 
 // One-off 2027 dates for Uganda's variable and nationally significant observances.
-// Eid dates are tentative lunar-calendar estimates and are deliberately marked
-// unconfirmed; Abbie must not announce them as happening unless verified closer
-// to the date by an authoritative Uganda announcement.
+// Eid dates are tentative lunar-calendar estimates and must be verified before use.
 export const STATUS_OBSERVANCES_2027 = Object.freeze([
   { date: '2027-02-06', name: 'Tarehe Sita', scope: 'Uganda', context: 'A day marking the founding of the Uganda Peoples’ Defence Forces; keep the message factual and non-partisan.' },
   { date: '2027-02-16', name: 'Archbishop Janani Luwum Day', scope: 'Uganda', context: 'A national day of remembrance; use a respectful and reflective tone.' },
@@ -39,8 +37,8 @@ export const STATUS_OBSERVANCES_2027 = Object.freeze([
   { date: '2027-06-21', name: "Father's Day", scope: 'International', context: 'Appreciate fathers and caregivers while recognising that the day can be sensitive for some people.' }
 ]);
 
-export function getStatusCalendarContext(dateKey) {
-  if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+export function getStatusCalendarContext(dateKey, ownerBirthdayMonthDay = process.env.SPYTEK_OWNER_BIRTHDAY_MMDD) {
+  if (typeof dateKey !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(dateKey)) {
     throw new TypeError('A valid YYYY-MM-DD calendar date is required.');
   }
   const monthDay = dateKey.slice(5);
@@ -50,6 +48,18 @@ export function getStatusCalendarContext(dateKey) {
   const yearSpecific = STATUS_OBSERVANCES_2027
     .filter((item) => item.date === dateKey)
     .map((item) => ({ ...item }));
-  const observances = [...recurring, ...yearSpecific];
+  const birthdayConfigured = typeof ownerBirthdayMonthDay === 'string'
+    && /^\\d{2}-\\d{2}$/.test(ownerBirthdayMonthDay)
+    && ownerBirthdayMonthDay === monthDay;
+  const ownerBirthday = birthdayConfigured
+    ? [{
+        date: dateKey,
+        name: "Owner's birthday",
+        scope: 'Owner birthday',
+        ownerOnly: true,
+        context: 'It is the owner’s birthday. Consider a warm, creative birthday Status for the owner. The owner has allowed this occasion to be celebrated on Status; do not invent their name, age, life details or personal stories.'
+      }]
+    : [];
+  const observances = [...recurring, ...yearSpecific, ...ownerBirthday];
   return { date: dateKey, timezone: 'Africa/Kampala', observances };
 }
