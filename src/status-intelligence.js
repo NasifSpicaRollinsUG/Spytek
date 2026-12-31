@@ -4,6 +4,18 @@ export const STATUS_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const MAX_STATUS_RECORDS = 100;
 const MAX_STATUS_TEXT = 1600;
 const MAX_STATUS_MUTES = 1000;
+const MAX_STATUS_QUOTE_BYTES = 256 * 1024;
+
+function createStatusQuoteSnapshot(key, content) {
+  try {
+    const snapshot = { key, message: content };
+    const serialized = JSON.stringify(snapshot);
+    if (!serialized || Buffer.byteLength(serialized, 'utf8') > MAX_STATUS_QUOTE_BYTES) return null;
+    return JSON.parse(serialized);
+  } catch {
+    return null;
+  }
+}
 
 function unwrapStatusContent(message = {}) {
   let content = message.message || {};
@@ -125,6 +137,7 @@ export function createStatusRecord(message = {}, now = Date.now()) {
     kind,
     authorId,
     messageKey,
+    quotedMessage: kind === 'personal' ? createStatusQuoteSnapshot(messageKey, content) : null,
     authorName: String(message.pushName || message.verifiedBizName || '').trim().slice(0, 100),
     text: extractStatusText(content),
     mediaType: extractStatusMediaType(content),
