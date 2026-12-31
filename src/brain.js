@@ -900,17 +900,17 @@ export async function generateMineProactiveMessage({ conversationId, displayName
  */
 export function normalizeFeatureAnnouncement(value) {
   let answer = String(value || '').trim()
-    .replace(/^`{3}(?:text|markdown)?\\s*/i, '')
-    .replace(/\\s*`{3}$/i, '')
+    .replace(/^`{3}(?:text|markdown)?\s*/i, '')
+    .replace(/\s*`{3}$/i, '')
     .replace(/^[\"“”']|[\"“”']$/g, '')
-    .replace(/\\s*\\r?\\n\\s*/g, ' ')
-    .replace(/\\s+/g, ' ')
+    .replace(/\s*\r?\n\s*/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
   if (!answer) return null;
   const callToAction = 'Use "!updates" to learn how it works.';
-  answer = answer.replace(/\\s*use\\s+[\"'\\x60]?!?updates[\"'\\x60]?\\s+to\\s+learn\\s+how\\s+it\\s+works\\.?\\s*$/i, '').trim();
+  answer = answer.replace(/\s*use\s+[\"'\x60]?!?updates[\"'\x60]?\s+to\s+learn\s+how\s+it\s+works\.?\s*$/i, '').trim();
   const contentLimit = 220 - callToAction.length - 1;
-  if (answer.length > contentLimit) answer = answer.slice(0, contentLimit).replace(/\\s+\\S*$/, '').trim();
+  if (answer.length > contentLimit) answer = answer.slice(0, contentLimit).replace(/\s+\S*$/, '').trim();
   return answer ? answer + ' ' + callToAction : null;
 }
 
