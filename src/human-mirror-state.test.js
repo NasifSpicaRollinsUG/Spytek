@@ -184,7 +184,7 @@ test('relationship history stores evidence without manufacturing numerical intim
   const conflict = mergeHumanMirrorUpdate(warm, { relationshipEvent: { type: 'conflict', intensity: 1, evidenceBasis: 'explicit disagreement in this conversation', confidence: 0.88 } }, 3000);
   assert.deepEqual(conflict.relationship.events.map((item) => item.type), ['affection', 'conflict']);
   assert.match(formatHumanMirrorContext(conflict), /EVIDENCE-BACKED RELATIONSHIP HISTORY/);
-  assert.doesNotMatch(formatHumanMirrorContext(conflict), /trust [0-9]+\\/100|affection [0-9]+\\/100/);
+  assert.equal(formatHumanMirrorContext(conflict).includes('/100'), false);
 });
 
 test('ordinary interactions do not manufacture familiarity, trust, or intimacy', () => {
