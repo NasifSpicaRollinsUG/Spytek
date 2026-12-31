@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 import { addVaultRecord, listVaultRecords, copyVaultRecordsToMinePersonalArchive, listMinePersonalArchiveRecords, removeVaultRecord, closePersonalVaultPool } from '../src/personal-vault.js';
 import { queueCloudMemoryMessage, closeCloudMemoryPool } from '../src/cloud-memory.js';
-import { createEmptyHumanMirrorState, hashHumanMirrorScope, mergeHumanMirrorUpdate } from '../src/human-mirror-state.js';
+import { createEmptyHumanMirrorState, createEmptyHumanMirrorSelfModel, hashHumanMirrorScope, mergeHumanMirrorUpdate, mergeHumanMirrorSelfModelUpdate } from '../src/human-mirror-state.js';
 
 if (!process.env.DATABASE_URL) {
   throw new Error('DATABASE_URL is required for the cross-instance store concurrency check.');
@@ -57,6 +57,8 @@ const expected = 100;
 const archiveMessageId = `archive-${suffix}`;
 const humanMirrorScope = `private:human-mirror-concurrency-${suffix}`;
 const humanMirrorScopeHash = hashHumanMirrorScope(humanMirrorScope, process.env.DATABASE_URL);
+const selfModelScope = 'self:mine:integration:' + suffix;
+const selfModelScopeHash = hashHumanMirrorScope(selfModelScope, process.env.DATABASE_URL);
 let archiveId = null;
 let vaultRecordId = null;
 let cloudMemoryId = null;
@@ -101,6 +103,21 @@ try {
   assert.equal(storedMirror.rows[0].scope_hash.includes('human-mirror-concurrency'), false);
   assert.equal(storedMirror.rows[0].state_payload.includes('prefers concise replies'), true);
   console.log('PostgreSQL Human Mirror check passed: concurrent experience updates survived cross-instance reads in plaintext JSON.');
+
+  await storeA.updateHumanMirrorState(selfModelScope, (previous) => mergeHumanMirrorSelfModelUpdate(
+    previous || createEmptyHumanMirrorSelfModel(),
+    { interests: [{ topic: 'systems design', reason: 'independent exploration', evidenceBasis: 'reasoned integration test', sourceType: 'reasoned', confidence: 0.84 }] }
+  ));
+  const mineSelfModel = await storeB.getHumanMirrorState(selfModelScope);
+  assert.equal(mineSelfModel.interests[0]?.topic, 'systems design');
+  assert.equal(mineSelfModel.observations, undefined, 'Self-model records must not be normalized as user-memory records.');
+  const storedSelfModel = await verificationPool.query(
+    'SELECT state_payload::text AS state_payload FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1',
+    [selfModelScopeHash]
+  );
+  assert.equal(storedSelfModel.rowCount, 1);
+  assert.match(storedSelfModel.rows[0].state_payload, /systems design/);
+  console.log('PostgreSQL persona self-model check passed: Mine self-model schema survives independent store reads.');
 
 
   const archiveWrite = await storeA.archiveMineMessage({
@@ -186,7 +203,7 @@ try {
     await removeVaultRecord('nursery', 'concurrency-test-' + suffix).catch(() => {});
     await verificationPool.query('DELETE FROM public.spi_tech_mine_personal_archive WHERE source_record_id = $1', [vaultRecordId]).catch(() => {});
   }
-  await verificationPool.query('DELETE FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1', [humanMirrorScopeHash]).catch(() => {});
+  await verificationPool.query('DELETE FROM public.spi_tech_human_mirror_state WHERE scope_hash = ANY($1::text[])', [[humanMirrorScopeHash, selfModelScopeHash]]).catch(() => {});
   await storeA.resetGroupData(groupId);
   await Promise.all([storeA.closeStore(), storeB.closeStore(), closePersonalVaultPool(), closeCloudMemoryPool(), verificationPool.end()]);
 }
