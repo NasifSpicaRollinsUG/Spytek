@@ -904,7 +904,8 @@ export async function generateMineProactiveMessage({ conversationId, displayName
  * evidence-led and model-generated.
  */
 export function normalizeFeatureAnnouncement() {
-  return ' New Abbie Updates, use !updates to check out.';
+  // Private release alerts have been retired. Status publishing owns announcements.
+  return null;
 }
 
 export async function generateFeatureAwarenessMessage({ conversationId = '', mode = 'explain', capabilityContext = '' } = {}) {
