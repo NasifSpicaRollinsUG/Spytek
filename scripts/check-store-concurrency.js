@@ -9,6 +9,21 @@ if (!process.env.DATABASE_URL) {
 
 const suffix = randomBytes(6).toString('hex');
 const verificationPool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false } });
+// Start from the previous production table shapes to verify additive migration.
+await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_mine_archive (
+  id text PRIMARY KEY, conversation_id text NOT NULL,
+  persona text NOT NULL CHECK (persona IN ('girlfriend', 'test')),
+  direction text NOT NULL CHECK (direction IN ('incoming', 'outgoing')),
+  message_id text NOT NULL, message_at timestamptz NOT NULL,
+  ciphertext bytea NOT NULL, nonce bytea, auth_tag bytea,
+  size_bytes bigint NOT NULL DEFAULT 0, media_mime text, media_name text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (conversation_id, message_id, direction)
+)`);
+await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_human_mirror_state (
+  scope_hash text PRIMARY KEY, encrypted_state jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+)`);
 const [storeA, storeB] = await Promise.all([
   import(`../src/store.js?store-instance=a-${suffix}`),
   import(`../src/store.js?store-instance=b-${suffix}`)
