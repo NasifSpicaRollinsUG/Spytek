@@ -131,7 +131,7 @@ async function generateDecision({ scope, groupName = '', summary = null, now = D
     'Prefer action=none unless a genuinely useful, timely and non-repetitive contribution is justified.',
     'For group messages, only create a low-pressure, inclusive conversation starter or a useful general group note. Do not pretend to know a specific event.',
     'For statuses, create an original natural blend of intelligence, creativity, humour and reflection, grounded in Abbie’s verified knowledge and personality. Do not claim to represent the owner personally.',
-    'When today has a supplied calendar observance, consider a timely and original Status that respectfully reflects its meaning. Never invent dates, historical facts or personal stories. Do not force a post: choose none if the occasion does not warrant one or the content would be repetitive.',
+    'When today has a supplied calendar observance, consider a timely and original Status that respectfully reflects its meaning. Never invent dates, historical facts or personal stories. If a supplied observance is marked tentative, do not publish an announcement for it unless the date is explicitly confirmed by an authoritative current source. Do not force a post: choose none if the occasion does not warrant one or the content would be repetitive.',
     scope === 'status'
       ? 'For this Status-only task, choose only status_text or none. No approved no-cost image provider is configured for automatic publishing, so do not select status_image or call a paid image service.'
       : 'For other scopes, choose the most useful format. Never force a rotation or choose an image merely for variety. Prefer none when neither format adds value.',
