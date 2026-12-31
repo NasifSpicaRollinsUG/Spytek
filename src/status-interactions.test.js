@@ -88,3 +88,10 @@ test('does not create a quoted reply for group statuses or missing quote context
   assert.equal(buildQuotedStatusMessage({ kind: 'group', quotedMessage: { key: { id: 'x' }, message: { conversation: 'x' } } }), null);
   assert.equal(buildQuotedStatusMessage({ kind: 'personal', quotedMessage: null }), null);
 });
+
+test('personal Status AI decision may include a reply and no author cooldown is applied by policy', () => {
+  const decision = parseStatusInteractionDecision(JSON.stringify({
+    action: 'both', reaction: '❤️', reply: 'That looks lovely!'
+  }), { kind: 'personal', hasContent: true });
+  assert.deepEqual(decision, { action: 'both', reaction: '❤️', reply: 'That looks lovely!' });
+});
