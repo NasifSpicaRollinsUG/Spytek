@@ -24,7 +24,7 @@ export const ANNUAL_STATUS_OBSERVANCES = Object.freeze([
 ]);
 
 export function getStatusCalendarContext(dateKey) {
-  if (typeof dateKey !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(dateKey)) {
+  if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
     throw new TypeError('A valid YYYY-MM-DD calendar date is required.');
   }
   const monthDay = dateKey.slice(5);
