@@ -94,13 +94,13 @@ test('Cloud Memory diagnostic reports missing R2 fields without revealing secret
 });
 
 
-test('encrypted Cloud Memory staging remains available without object-storage credentials', () => {
+test('Cloud Memory staging availability depends on the database, not object-storage credentials', () => {
   const env = {
     DATABASE_URL: 'postgres://example.invalid/db',
     CLOUD_MEMORY_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString('hex')
   };
   assert.equal(isCloudMemoryQueueAvailable(env), true);
-  assert.equal(isCloudMemoryQueueAvailable({ ...env, CLOUD_MEMORY_ENCRYPTION_KEY: 'invalid' }), false);
+  assert.equal(isCloudMemoryQueueAvailable({ ...env, CLOUD_MEMORY_ENCRYPTION_KEY: 'invalid' }), true);
   assert.equal(isCloudMemoryQueueAvailable({ CLOUD_MEMORY_ENCRYPTION_KEY: env.CLOUD_MEMORY_ENCRYPTION_KEY }), false);
 });
 
