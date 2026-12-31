@@ -21,7 +21,7 @@ The maximum permitted Status media download size is 2 MiB (2,097,152 bytes). The
 
 - Before selecting either response, Abbie applies the full identity and personalization procedure: establish the author identity; load only that author's Human Mirror profile from the matching private-chat scope or matching group-and-participant scope; consider established preferences, communication style, interests, goals, temporary context and evidence-backed relationship events; distinguish reliable observations from tentative hypotheses; interpret the current Status; then review the proposed reaction/reply for accuracy, relevance, privacy and boundaries. A group Status never grants access to another member's private profile. Missing or unavailable personalization is not replaced with another person's data. Abbie's sister relationship remains exclusive to verified owner Nasif Spica Rollins; every other author is treated neutrally. Internal analysis and profile details are never sent in the reaction or reply.\n- The model is required to return a valid emoji reaction for every eligible Status. It is retried once if it returns malformed output or no valid reaction.
 - If the AI provider or WhatsApp send operation fails, the Status is left pending rather than marked complete. A later duplicate delivery can retry it. Absolute delivery cannot be guaranteed while the phone/session, provider or WhatsApp is unavailable.
-- At most one private Status reply is sent to the same author within a six-hour window. This cooldown does not prevent the mandatory reaction.
+- At most one private Status reply is sent to the same author within a no per-author time limit window. This cooldown does not prevent the mandatory reaction.
 - Duplicate Status events are deduplicated and interaction state is retained with the Status record.
 - Muted authors, expired Statuses and owner-disabled interactions are excluded.
 
@@ -54,3 +54,6 @@ The list is stored in the existing Spytek settings record in Neon. !statuses cle
 ## Deployment requirement for the WhatsApp session lock
 
 The app's general DATABASE_URL may use Neon's transaction pooler. The WhatsApp singleton lock is session-level, so production must also set WHATSAPP_LOCK_DATABASE_URL to the same database's direct (non-pooled) PostgreSQL connection string. Do not use a hostname containing -pooler for this variable. The lock uses a separate one-connection pool; normal database traffic continues to use DATABASE_URL.
+
+
+Personal Status replies have no per-author cooldown. Each distinct eligible Status is evaluated independently; the same Status remains deduplicated. The application logs whether the AI selected a reply, whether quote context was unavailable, and whether WhatsApp accepted or rejected the reply, without logging Status text or personalization content.
