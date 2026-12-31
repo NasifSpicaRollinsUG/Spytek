@@ -5,6 +5,7 @@ import { requestCloudflareImage } from './image-generation.js';
 import { createVoiceNote } from './voice.js';
 
 const CYCLE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const STATUS_RETRY_INTERVAL_MS = 15 * 60 * 1000;
 const GROUP_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const MAX_STATUS_POSTS_PER_DAY = 2;
 const MAX_AUDIT_ENTRIES = 100;
@@ -228,6 +229,18 @@ async function runGroupAutonomy(sock, now) {
 
 let statusPublishRunning = false;
 
+async function scheduleStatusRetry(now = Date.now()) {
+  const timestamp = now instanceof Date ? now.getTime() : Number(now);
+  const safeNow = Number.isFinite(timestamp) ? timestamp : Date.now();
+  await updateBotSettings((current) => ({
+    ...current,
+    autonomy: {
+      ...normalizeAutonomySettings(current.autonomy),
+      lastCycleAt: new Date(safeNow - CYCLE_INTERVAL_MS + STATUS_RETRY_INTERVAL_MS).toISOString()
+    }
+  }));
+}
+
 async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) {
   if (!sock || statusPublishRunning) return false;
   statusPublishRunning = true;
@@ -246,6 +259,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
     const refreshAudience = publisherContext?.refreshAudience;
     if (!tracker || typeof tracker.resolve !== 'function' || typeof refreshAudience !== 'function') {
       await recordAudit(auditEntry('status_cycle', 'blocked_publisher_context_unavailable', { scope: 'status' }));
+      await scheduleStatusRetry(now);
       return false;
     }
 
@@ -272,6 +286,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
         scope: 'status',
         error: String(error?.message || error).slice(0, 180)
       }));
+      await scheduleStatusRetry(now);
       return false;
     }
 
@@ -284,6 +299,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
         scope: 'status',
         reason: resolution.reason || diagnostics?.reason || 'unknown'
       }));
+      await scheduleStatusRetry(now);
       return false;
     }
 
@@ -295,6 +311,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
           scope: 'status',
           reason: resolution.reason || 'audience_changed'
         }));
+        await scheduleStatusRetry(now);
         return false;
       }
     }
@@ -353,6 +370,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
       scope: 'status',
       error: String(error?.message || error).slice(0, 220)
     }));
+    await scheduleStatusRetry(now);
     return false;
   } finally {
     statusPublishRunning = false;
@@ -380,7 +398,8 @@ export async function ensureStatusPublisherActivation() {
         ...autonomy,
         statusAutoPublish: true,
         statusPublisherAuthorized: true,
-        statusPublisherApprovalVersion: 1
+        statusPublisherApprovalVersion: 1,
+        lastCycleAt: null
       }
     };
   });
@@ -458,7 +477,7 @@ export async function updateAutonomyControls(patch = {}) {
     autonomy: {
       ...normalizeAutonomySettings(settings.autonomy),
       ...patch,
-      ...(patch.statusAutoPublish === true ? { statusPublisherAuthorized: true, statusPublisherApprovalVersion: 1 } : {}),
+      ...(patch.statusAutoPublish === true ? { statusPublisherAuthorized: true, statusPublisherApprovalVersion: 1, lastCycleAt: null } : {}),
       ...(patch.statusPublisherAuthorized === false ? { statusAutoPublish: false } : {}),
       scope: 'all_authorized'
     }
