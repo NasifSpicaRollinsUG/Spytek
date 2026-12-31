@@ -6,7 +6,6 @@ import { getHumanMirrorState } from './store.js';
 import { createEmptyHumanMirrorState, deriveHumanMirrorScopeKey, formatHumanMirrorContext } from './human-mirror-state.js';
 
 const STATUS_INTERACTION_PROCESSING_TTL_MS = 5 * 60 * 1000;
-const STATUS_REPLY_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 export const MAX_STATUS_MEDIA_BYTES = 2 * 1024 * 1024;
 const inFlight = new Set();
 
@@ -169,16 +168,6 @@ async function releaseStatusForRetry(recordId, error) {
   });
 }
 
-function hasRecentReply(settings, authorIds) {
-  const aliases = new Set(authorIds.map(normalizeJid).filter(Boolean));
-  const cutoff = Date.now() - STATUS_REPLY_COOLDOWN_MS;
-  return (Array.isArray(settings.statusIntelligenceRecords) ? settings.statusIntelligenceRecords : []).some((item) => {
-    const sentAt = Number(item?.interaction?.replySentAt || 0);
-    if (sentAt <= cutoff) return false;
-    const historicalAliases = [item.authorId, item.messageKey?.participantAlt, item.messageKey?.participantPn, item.messageKey?.senderPn];
-    return historicalAliases.some((alias) => aliases.has(normalizeJid(alias)));
-  });
-}
 
 export async function processStatusInteraction(sock, message) {
   const recordId = String(message?.key?.id || '');
@@ -207,6 +196,7 @@ export async function processStatusInteraction(sock, message) {
       decision = parseStatusInteractionDecision(raw, { kind: record.kind, hasContent: hasSupportedStatusContent(record) });
     }
     if (decision.action === 'none') {
+      console.warn('Status interaction AI returned no valid action:', JSON.stringify({ statusId: recordId, kind: record.kind }));
       await releaseStatusForRetry(recordId, 'AI did not return a valid mandatory reaction or reply');
       return { status: 'pending-retry' };
     }
@@ -217,10 +207,12 @@ export async function processStatusInteraction(sock, message) {
     const quotedStatus = buildQuotedStatusMessage(record);
     const replyAllowed = record.kind === 'personal'
       && Boolean(quotedStatus)
-      && !hasRecentReply(latestSettings, authorIds)
       && (record.authorId.endsWith('@s.whatsapp.net') || record.authorId.endsWith('@lid'));
     const wantsReaction = decision.action === 'react' || decision.action === 'both';
     const wantsReply = decision.action === 'reply' || decision.action === 'both';
+    if (record.kind === 'personal' && !wantsReply) outcome.replySkipped = 'not_selected_by_ai';
+    else if (record.kind === 'personal' && wantsReply && !quotedStatus) outcome.replySkipped = 'original_status_quote_unavailable';
+    else if (record.kind === 'personal' && wantsReply && !replyAllowed) outcome.replySkipped = 'author_identity_not_replyable';
     let sent = false;
 
     if (wantsReaction && decision.reaction) {
@@ -246,8 +238,6 @@ export async function processStatusInteraction(sock, message) {
       } catch (error) {
         outcome.replyError = String(error?.message || 'private reply failed').slice(0, 180);
       }
-    } else if (wantsReply && !replyAllowed) {
-      outcome.replySkipped = quotedStatus ? 'privacy_or_cooldown' : 'original_status_quote_unavailable';
     }
 
     if (!sent) {
@@ -255,6 +245,15 @@ export async function processStatusInteraction(sock, message) {
       return { status: 'pending-retry', ...outcome };
     }
     await finishStatus(recordId, outcome);
+    console.info('Status interaction completed:', JSON.stringify({
+      statusId: recordId,
+      kind: record.kind,
+      action: decision.action,
+      reactionSent: Boolean(outcome.reactionSent),
+      replySent: Boolean(outcome.replySent),
+      replySkipped: outcome.replySkipped || null,
+      replyError: outcome.replyError || null
+    }));
     return { status: 'complete', ...outcome };
   } catch (error) {
     try { await releaseStatusForRetry(recordId, error?.message || 'interaction failed'); } catch {}
