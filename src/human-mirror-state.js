@@ -3,6 +3,11 @@ import { createHmac } from 'node:crypto';
 export const HUMAN_MIRROR_STATE_VERSION = 1;
 const MAX_OBSERVATIONS = 24;
 const MAX_STANCES = 12;
+const MAX_HYPOTHESES = 12;
+const MAX_GOALS = 16;
+const MAX_SITUATIONAL_CONTEXT = 12;
+const HYPOTHESIS_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SITUATIONAL_CONTEXT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_OPEN_THREADS = 8;
 const EMOTIONAL_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_RELATIONSHIP_EVENTS = 16;
@@ -10,7 +15,7 @@ const RELATIONSHIP_EVENTS = new Set(['positive', 'affection', 'romance', 'confli
 
 const SENSITIVE = /\b(password|passcode|api.?key|access token|secret|credential|medical|diagnos(?:is|ed)|mental health|religion|religious|politic(?:al|s)?|sexual|bank account|credit card|financial|salary|income|debt|immigration status|legal status|ethnicity|race|disability|union membership)\b/i;
 const CONTACT = /\b\+?\d[\d\s().-]{7,}\b|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i;
-const OBSERVATION_CATEGORIES = new Set(['preference', 'interest', 'communication', 'boundary', 'correction', 'shared_topic']);
+const OBSERVATION_CATEGORIES = new Set(['preference', 'interest', 'communication', 'boundary', 'correction', 'shared_topic', 'goal', 'constraint']);
 const EMOTIONS = new Set(['neutral', 'positive', 'playful', 'curious', 'frustrated', 'sad', 'concerned', 'urgent', 'uncertain', 'angry', 'irritated', 'hurt', 'affectionate', 'loving', 'sleepy', 'tired', 'bored', 'excited', 'embarrassed', 'shy', 'lonely', 'jealous', 'calm', 'disappointed', 'hopeful']);
 const STYLES = new Set(['concise', 'detailed', 'playful', 'formal', 'direct', 'reflective', 'technical', 'warm']);
 
@@ -40,6 +45,9 @@ export function createEmptyHumanMirrorState() {
     relationship: { familiarity: 0, trust: 50, warmth: 50, tension: 0, affection: 0, events: [], lastEventAt: null },
     communicationStyle: [],
     observations: [],
+    hypotheses: [],
+    goals: [],
+    situationalContext: [],
     openThreads: [],
     reasoningStances: [],
     updatedAt: null
@@ -92,6 +100,39 @@ export function normalizeHumanMirrorState(value = {}) {
         if (!category || !valueText || !evidence || !Number.isFinite(confidence) || confidence < 0.75) return null;
         return { category, value: valueText, confidence: Math.min(1, confidence), evidence, updatedAt: Number(item.updatedAt) || Date.now() };
       }).filter(Boolean), (item) => item.category + ':' + item.value.toLowerCase()).slice(0, MAX_OBSERVATIONS),
+    hypotheses: unique((Array.isArray(state.hypotheses) ? state.hypotheses : []).map((item) => {
+      const category = OBSERVATION_CATEGORIES.has(item?.category) ? item.category : '';
+      const value = clean(item?.value, 140);
+      const evidenceBasis = clean(item?.evidenceBasis, 180);
+      const confidence = Number(item?.confidence);
+      const observedAt = Number(item?.observedAt) || null;
+      const expiresAt = Number(item?.expiresAt) || null;
+      if (!category || !value || !evidenceBasis || !observedAt || !expiresAt ||
+          !Number.isFinite(confidence) || confidence < 0.35 || confidence >= 0.75 ||
+          expiresAt <= Date.now() || expiresAt > observedAt + HYPOTHESIS_TTL_MS) return null;
+      return { category, value, evidenceBasis, confidence, observedAt, expiresAt };
+    }).filter(Boolean), (item) => item.category + ':' + item.value.toLowerCase()).slice(-MAX_HYPOTHESES),
+    goals: unique((Array.isArray(state.goals) ? state.goals : []).map((item) => {
+      const value = clean(item?.value, 160);
+      const status = String(item?.status || 'active').toLowerCase();
+      const evidence = ['explicit', 'repeated', 'corrected'].includes(item?.evidence) ? item.evidence : '';
+      const confidence = Number(item?.confidence);
+      if (!value || !['active', 'paused', 'completed'].includes(status) || !evidence ||
+          !Number.isFinite(confidence) || confidence < 0.75) return null;
+      return { value, status, evidence, confidence: Math.min(1, confidence), updatedAt: Number(item?.updatedAt) || Date.now() };
+    }).filter(Boolean), (item) => item.value.toLowerCase()).slice(-MAX_GOALS),
+    situationalContext: unique((Array.isArray(state.situationalContext) ? state.situationalContext : []).map((item) => {
+      const topic = clean(item?.topic, 90);
+      const detail = clean(item?.detail, 160);
+      const evidence = ['explicit', 'repeated', 'corrected'].includes(item?.evidence) ? item.evidence : '';
+      const confidence = Number(item?.confidence);
+      const observedAt = Number(item?.observedAt) || null;
+      const expiresAt = Number(item?.expiresAt) || null;
+      if (!topic || !detail || !evidence || !observedAt || !expiresAt ||
+          !Number.isFinite(confidence) || confidence < 0.75 ||
+          expiresAt <= Date.now() || expiresAt > observedAt + SITUATIONAL_CONTEXT_TTL_MS) return null;
+      return { topic, detail, evidence, confidence: Math.min(1, confidence), observedAt, expiresAt };
+    }).filter(Boolean), (item) => item.topic.toLowerCase()).slice(-MAX_SITUATIONAL_CONTEXT),
     openThreads: unique((Array.isArray(state.openThreads) ? state.openThreads : []).map((item) => clean(item, 140)).filter(Boolean)).slice(0, MAX_OPEN_THREADS),
     reasoningStances: unique((Array.isArray(state.reasoningStances) ? state.reasoningStances : [])
       .map((item) => {
@@ -189,6 +230,56 @@ export function mergeHumanMirrorUpdate(previous, update, now = Date.now()) {
     next.observations.push(observation);
   }
   next.observations = next.observations.slice(-MAX_OBSERVATIONS);
+  for (const observation of incoming) {
+    next.hypotheses = next.hypotheses.filter((item) =>
+      !(item.category === observation.category && item.value.toLowerCase() === observation.value.toLowerCase()));
+  }
+
+  const hypotheses = (Array.isArray(update.hypotheses) ? update.hypotheses : []).map((item) => {
+    const category = String(item?.category || '').toLowerCase();
+    const value = clean(item?.value, 140);
+    const evidenceBasis = clean(item?.evidenceBasis, 180);
+    const confidence = Number(item?.confidence);
+    if (!OBSERVATION_CATEGORIES.has(category) || !value || !evidenceBasis ||
+        !Number.isFinite(confidence) || confidence < 0.35 || confidence >= 0.75) return null;
+    return { category, value, evidenceBasis, confidence, observedAt: now, expiresAt: now + HYPOTHESIS_TTL_MS };
+  }).filter(Boolean);
+  for (const hypothesis of hypotheses) {
+    next.hypotheses = next.hypotheses.filter((item) => !(item.category === hypothesis.category && item.value.toLowerCase() === hypothesis.value.toLowerCase()));
+    next.hypotheses.push(hypothesis);
+  }
+  next.hypotheses = next.hypotheses.slice(-MAX_HYPOTHESES);
+
+  const goals = (Array.isArray(update.goals) ? update.goals : []).map((item) => {
+    const value = clean(item?.value, 160);
+    const status = String(item?.status || 'active').toLowerCase();
+    const evidence = String(item?.evidence || '').toLowerCase();
+    const confidence = Number(item?.confidence);
+    if (!value || !['active', 'paused', 'completed'].includes(status) ||
+        !['explicit', 'repeated', 'corrected'].includes(evidence) ||
+        !Number.isFinite(confidence) || confidence < 0.75) return null;
+    return { value, status, evidence, confidence: Math.min(1, confidence), updatedAt: now };
+  }).filter(Boolean);
+  for (const goal of goals) {
+    next.goals = next.goals.filter((item) => item.value.toLowerCase() !== goal.value.toLowerCase());
+    next.goals.push(goal);
+  }
+  next.goals = next.goals.slice(-MAX_GOALS);
+
+  const situational = (Array.isArray(update.situationalContext) ? update.situationalContext : []).map((item) => {
+    const topic = clean(item?.topic, 90);
+    const detail = clean(item?.detail, 160);
+    const evidence = String(item?.evidence || '').toLowerCase();
+    const confidence = Number(item?.confidence);
+    if (!topic || !detail || !['explicit', 'repeated', 'corrected'].includes(evidence) ||
+        !Number.isFinite(confidence) || confidence < 0.75) return null;
+    return { topic, detail, evidence, confidence: Math.min(1, confidence), observedAt: now, expiresAt: now + SITUATIONAL_CONTEXT_TTL_MS };
+  }).filter(Boolean);
+  for (const item of situational) {
+    next.situationalContext = next.situationalContext.filter((saved) => saved.topic.toLowerCase() !== item.topic.toLowerCase());
+    next.situationalContext.push(item);
+  }
+  next.situationalContext = next.situationalContext.slice(-MAX_SITUATIONAL_CONTEXT);
 
   const resolvedThreads = new Set((Array.isArray(update.resolvedThreads) ? update.resolvedThreads : []).map((item) => clean(item, 140).toLowerCase()).filter(Boolean));
   if (resolvedThreads.size) next.openThreads = next.openThreads.filter((item) => !resolvedThreads.has(item.toLowerCase()));
@@ -215,7 +306,10 @@ export function mergeHumanMirrorUpdate(previous, update, now = Date.now()) {
 
 export function formatHumanMirrorContext(value) {
   const state = normalizeHumanMirrorState(value);
-  const observations = state.observations.map((item) => '- ' + item.category + ': ' + item.value).join('\n');
+  const observations = state.observations.map((item) => '- ' + item.category + ': ' + item.value + ' (confidence ' + item.confidence.toFixed(2) + '; evidence ' + item.evidence + ')').join('\n');
+  const hypotheses = state.hypotheses.map((item) => '- tentative ' + item.category + ': ' + item.value + ' (confidence ' + item.confidence.toFixed(2) + '; basis: ' + item.evidenceBasis + ')').join('\n');
+  const goals = state.goals.map((item) => '- ' + item.status + ' goal: ' + item.value).join('\n');
+  const situational = state.situationalContext.map((item) => '- ' + item.topic + ': ' + item.detail).join('\n');
   const stances = state.reasoningStances.map((item) => '- ' + item.topic + ': ' + item.stance + ' (confidence ' + item.confidence.toFixed(2) + '; basis: ' + item.evidenceBasis + ')').join('\n');
   const emotion = state.emotionalContext.cue === 'neutral' ? 'No strong current emotional cue.' : 'Current emotional state: ' + state.emotionalContext.cue + ' (intensity ' + state.emotionalContext.intensity + '/3). Let it influence the response naturally, while allowing the conversation to change it.';
   const emotionalHistory = state.emotionalHistory.slice(-8).map((item) => item.cue + ' (' + new Date(item.observedAt).toISOString() + ', ' + item.intensity + '/3)').join('; ');
@@ -227,6 +321,12 @@ export function formatHumanMirrorContext(value) {
     'Communication preferences: ' + (state.communicationStyle.join(', ') || 'not established'),
     'Reliable observations (explicit/repeated/corrected only):',
     observations || '- None established.',
+    'Tentative hypotheses (not facts; ask before relying on them; expire automatically):',
+    hypotheses || '- None currently retained.',
+    'Explicit ongoing goals:',
+    goals || '- None established.',
+    'Temporary situational context (expires automatically):',
+    situational || '- None current.',
     'Reasoning stances previously considered from reasoned/researched/verified evidence:',
     stances || '- None saved.',
     'Open conversational threads: ' + (state.openThreads.join('; ') || 'none recorded'),
@@ -334,21 +434,42 @@ export function mergeHumanMirrorSelfModelUpdate(previous, update, now = Date.now
   return normalizeHumanMirrorSelfModel(model);
 }
 
-export function formatHumanMirrorSelfModelContext(value) {
+export function formatHumanMirrorUserProfile(value) {
+  const state = normalizeHumanMirrorState(value);
+  const lines = ['Your saved personalization for this conversation:'];
+  if (state.communicationStyle.length) lines.push('Communication: ' + state.communicationStyle.join(', '));
+  for (const item of state.observations) lines.push('• ' + item.category + ': ' + item.value + ' (' + item.evidence + ', ' + Math.round(item.confidence * 100) + '%)');
+  for (const item of state.hypotheses) lines.push('• Tentative ' + item.category + ': ' + item.value + ' (' + Math.round(item.confidence * 100) + '%; expires ' + new Date(item.expiresAt).toISOString().slice(0, 10) + ')');
+  for (const item of state.goals) lines.push('• Goal (' + item.status + '): ' + item.value);
+  for (const item of state.situationalContext) lines.push('• Temporary context — ' + item.topic + ': ' + item.detail + ' (expires ' + new Date(item.expiresAt).toISOString().slice(0, 10) + ')');
+  if (!state.communicationStyle.length && !state.observations.length && !state.hypotheses.length && !state.goals.length && !state.situationalContext.length) {
+    lines.push('No durable preferences, goals, or current context have been saved yet.');
+  }
+  lines.push('', 'You can correct me naturally at any time. Use !personalization clear to remove this conversation profile.');
+  return lines.join('\\n').slice(0, 3000);
+}
+
+export function formatHumanMirrorSelfModelContext(value, personaLabel = 'Abbie') {
   const model = normalizeHumanMirrorSelfModel(value);
   const interests = model.interests.map((item) => '- ' + item.topic + ': ' + item.reason + ' (basis: ' + item.evidenceBasis + ')').join('\n');
   const stances = model.reasoningStances.map((item) => '- ' + item.topic + ': ' + item.stance + ' (confidence ' + item.confidence.toFixed(2) + '; basis: ' + item.evidenceBasis + ')').join('\n');
   return [
-    'PERSISTENT CROSS-CONVERSATION SELF-MODEL (Spi_tech/Abbie perspective; fallible and revisable):',
+    'PERSISTENT CROSS-CONVERSATION SELF-MODEL (' + String(personaLabel || 'Abbie') + ' perspective; fallible and revisable):',
     'Established interests:',
     interests || '- None established.',
     'Independently considered positions:',
     stances || '- None saved.',
     'Growth notes: ' + (model.growthNotes.join('; ') || 'none recorded'),
-    'Abbie everyday conversational state: ' + (model.everydayState ? model.everydayState.description + ' (basis: ' + model.everydayState.evidenceBasis + '; confidence ' + model.everydayState.confidence.toFixed(2) + ')' : 'no current state established'),
+    String(personaLabel || 'Abbie') + ' everyday conversational state: ' + (model.everydayState ? model.everydayState.description + ' (basis: ' + model.everydayState.evidenceBasis + '; confidence ' + model.everydayState.confidence.toFixed(2) + ')' : 'no current state established'),
     'Treat an everyday state as temporary character continuity, not a biological fact. It expires automatically and must not be inferred from clock time alone.',
     'Keep positions consistent across people. Do not adopt a claim merely to agree with someone; revise only when stronger reasons or evidence justify it. These are evolving perspectives, not verified facts about the world.',
   ].join('\n');
+}
+
+export function normalizeHumanMirrorRecord(scopeKey, value) {
+  return String(scopeKey || '').startsWith('self:')
+    ? normalizeHumanMirrorSelfModel(value)
+    : normalizeHumanMirrorState(value);
 }
 
 export function deriveHumanMirrorScopeKey({ conversationId, participantId = null, scope = 'private', persona = 'abbie' } = {}) {

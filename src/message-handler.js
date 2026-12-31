@@ -33,7 +33,9 @@ import {
   recordGroupActivity,
   getGroupActivityStats,
   recordMineMonitoringEvent,
-  archiveMineMessage
+  archiveMineMessage,
+  getHumanMirrorState,
+  clearHumanMirrorState
 } from './store.js';
 
 import {
@@ -49,7 +51,8 @@ import { processIncomingMedia, downloadMineArchiveMedia } from './media.js';
 import { parseGenerateCommand, isImageEditPrompt, generateAndSendImage } from './image-generation.js';
 import { recordGroupChatMessage, getRecentGroupChatMessages } from './group-chat-context.js';
 import { renderGroupChatImage } from './group-chat-image.js';
-import { memoryResetConfirmations } from './memory-reset.js';
+import { memoryResetConfirmations, createMemoryResetConfirmations } from './memory-reset.js';
+import { deriveHumanMirrorScopeKey, formatHumanMirrorUserProfile } from './human-mirror-state.js';
 import { resetConversationalLessons } from './conversational-learning.js';
 import { incomingMessageDeduplicator } from './incoming-message-dedup.js';
 import { isGroupActivityQuestion, formatGroupActivityAnswer } from './group-activity.js';
@@ -86,7 +89,8 @@ import { runInChatQueue } from './chat-processing-queue.js';
 import { learnExplicitMemberFacts, recordMemberCommunicationSample, getMemberSocialContext, isSocialRecognitionQuery, buildSocialRecognitionReply } from './social-intelligence.js';
 
 const prefix = process.env.BOT_PREFIX || '!';
-const GIRLFRIEND_QUICK_GUIDE = 'Chat naturally, ask me about Spica, or type !guide for help. You can pause me anytime with !mine off.';
+const personalizationResetConfirmations = createMemoryResetConfirmations();
+const GIRLFRIEND_QUICK_GUIDE = 'Chat naturally, ask me about Spica, type !guide for help, or say “show my personalization” to review what I have learned. Say “forget my personalization” to clear it after confirmation. You can pause me anytime with !mine off.';
 
 // Privacy-safe diagnostics: log JID types only, never phone numbers or raw identifiers.
 const jidKind = (value) => {
@@ -666,6 +670,46 @@ async function handleMessageInternal(sock, message) {
         });
         return;
       }
+
+      const minePersonalizationCommand = /^(?:!personalization(?:\s+(show|clear|confirm|cancel))?|(?:show|view) my personalization|what do you remember about me\??|(?:forget|clear|delete) my personalization|confirm personalization clear|cancel personalization clear)$/i.test(privateText.trim());
+      const minePersonalizationText = privateText.trim().toLowerCase();
+      const minePersonalizationAction = /^(?:!personalization\s+)?(?:clear|forget|delete)|^(?:forget|clear|delete) my personalization$/.test(minePersonalizationText)
+        ? 'clear'
+        : /confirm/.test(minePersonalizationText) ? 'confirm'
+          : /cancel/.test(minePersonalizationText) ? 'cancel' : 'show';
+      const minePersonalizationScope = deriveHumanMirrorScopeKey({ conversationId: getMineConversationKey(replyJid), scope: 'private', persona: 'mine' });
+      if (minePersonalizationCommand && minePersonalizationAction === 'show') {
+        const state = await getHumanMirrorState(minePersonalizationScope).catch(() => null);
+        const profile = formatHumanMirrorUserProfile(state);
+        const preferences = formatMinePreferenceContext(previousMineState);
+        await sock.sendMessage(replyJid, { text: [profile, preferences ? '\nMine-specific preferences and discovery notes:\n' + preferences : ''].join('\n').slice(0, 3500) });
+        return;
+      }
+      if (minePersonalizationCommand && minePersonalizationAction === 'clear') {
+        personalizationResetConfirmations.request(replyJid, remoteJid);
+        await sock.sendMessage(replyJid, { text: 'This clears the saved preferences, pairing notes, and personalization for this Mine conversation. Mine’s identity and approved relationship background stay unchanged. Reply confirm personalization clear within 2 minutes, or cancel personalization clear.' });
+        return;
+      }
+      if (minePersonalizationCommand && minePersonalizationAction === 'confirm' && personalizationResetConfirmations.confirm(replyJid, remoteJid)) {
+        await clearHumanMirrorState(minePersonalizationScope).catch((error) => console.warn('Mine personalization clear failed:', error.message));
+        await updateBotSettings((current) => {
+          const mineExperience = { ...(current.mineExperience || {}) };
+          delete mineExperience.chatPreferences;
+          delete mineExperience.preferenceProfile;
+          delete mineExperience.pairing;
+          delete mineExperience.emojiPreference;
+          delete mineExperience.mood;
+          delete mineExperience.moodUpdatedAt;
+          return { ...current, mineExperience };
+        });
+        await sock.sendMessage(replyJid, { text: 'Your Mine conversation preferences and saved personalization have been cleared. Mine’s identity and approved relationship background are unchanged.' });
+        return;
+      }
+      if (minePersonalizationCommand && minePersonalizationAction === 'cancel') {
+        personalizationResetConfirmations.cancel(replyJid, remoteJid);
+        await sock.sendMessage(replyJid, { text: 'Personalization clear cancelled. Nothing was changed.' });
+        return;
+      }
       // An opted-out contact is neither answered nor archived. The explicit
       // !mine on command above is the only way to resume after opting out.
       if (previousMineState.optedOut === true) return;
@@ -829,8 +873,8 @@ async function handleMessageInternal(sock, message) {
       memoryResetConfirmations.request(replyJid, remoteJid);
       await sock.sendMessage(replyJid, {
         text: isOwner
-          ? 'Do you want to clear your private conversation memory AND all persistent conversational self-learning lessons? Reply confirm within 2 minutes. This does not erase Spi_tech’s identity, personality, factual research library, group records, or password-protected vault information.'
-          : 'Do you want to clear this private conversation memory and learned chat context? Reply confirm within 2 minutes. Persistent shared conversational lessons are retained and can only be reset by the verified owner.'
+          ? 'Do you want to clear your private conversation memory and saved personalization AND all persistent conversational self-learning lessons? Reply confirm within 2 minutes. This does not erase Spi_tech’s identity, personality, factual research library, group records, or password-protected vault information.'
+          : 'Do you want to clear this private conversation memory, saved personalization, and learned chat context? Reply confirm within 2 minutes. Persistent shared conversational lessons are retained and can only be reset by the verified owner.'
       });
       return;
     }
@@ -838,6 +882,8 @@ async function handleMessageInternal(sock, message) {
       if (memoryResetText === 'confirm') {
         memoryResetConfirmations.confirm(replyJid, remoteJid);
         clearVolatileContext(replyJid);
+        const resetPersonalizationScope = deriveHumanMirrorScopeKey({ conversationId: replyJid, scope: 'private', persona: 'abbie' });
+        await clearHumanMirrorState(resetPersonalizationScope).catch((error) => console.warn('Private personalization reset failed:', error.message));
         if (isLearningOwner) {
           await updatePersonalLearning(() => ({
             messageCount: 0, avgWords: 0, emojiMessages: 0, questionMessages: 0,
@@ -855,9 +901,9 @@ async function handleMessageInternal(sock, message) {
         await sock.sendMessage(replyJid, {
           text: isOwner
             ? (lessonsReset
-              ? 'Your private conversation memory and all persistent conversational self-learning lessons have been cleared. My identity, personality and factual research library remain unchanged. ❤️'
+              ? 'Your private conversation memory, saved personalization, and all persistent conversational self-learning lessons have been cleared. My identity, personality and factual research library remain unchanged. ❤️'
               : 'Your private conversation memory was cleared, but I could not reach the database to reset persistent conversational lessons. Nothing was deleted from that lesson library.')
-            : 'Your private conversation memory has been cleared. Shared conversational self-learning lessons remain unchanged.'
+            : 'Your private conversation memory and saved personalization for this chat have been cleared. Shared conversational self-learning lessons remain unchanged.'
         });
         return;
       }
@@ -1118,6 +1164,34 @@ async function handleMessageInternal(sock, message) {
         }
         return;
       }
+    }
+
+    const personalizationCommand = /^(?:personalization|(?:show|view) my personalization|what do you remember about me\??|(?:forget|clear|delete) my personalization|confirm personalization clear|cancel personalization clear)$/i.test(privateText.trim());
+    const personalizationText = privateText.trim().toLowerCase();
+    const personalizationAction = /^(?:forget|clear|delete) my personalization$/.test(personalizationText)
+      ? 'clear'
+      : /confirm/.test(personalizationText) ? 'confirm'
+        : /cancel/.test(personalizationText) ? 'cancel' : 'show';
+    const personalizationScope = deriveHumanMirrorScopeKey({ conversationId: replyJid, scope: 'private', persona: 'abbie' });
+    if (personalizationCommand && personalizationAction === 'show') {
+      const state = await getHumanMirrorState(personalizationScope).catch(() => null);
+      await sock.sendMessage(replyJid, { text: formatHumanMirrorUserProfile(state) });
+      return;
+    }
+    if (personalizationCommand && personalizationAction === 'clear') {
+      personalizationResetConfirmations.request(replyJid, remoteJid);
+      await sock.sendMessage(replyJid, { text: 'This clears the saved personalization for this private conversation only. Abbie’s identity and general learning remain unchanged. Reply confirm personalization clear within 2 minutes, or cancel personalization clear.' });
+      return;
+    }
+    if (personalizationCommand && personalizationAction === 'confirm' && personalizationResetConfirmations.confirm(replyJid, remoteJid)) {
+      await clearHumanMirrorState(personalizationScope).catch((error) => console.warn('Abbie personalization clear failed:', error.message));
+      await sock.sendMessage(replyJid, { text: 'Your saved personalization for this private conversation has been cleared. Abbie’s identity and general learning are unchanged.' });
+      return;
+    }
+    if (personalizationCommand && personalizationAction === 'cancel') {
+      personalizationResetConfirmations.cancel(replyJid, remoteJid);
+      await sock.sendMessage(replyJid, { text: 'Personalization clear cancelled. Nothing was changed.' });
+      return;
     }
 
     if (!privateText) return;
