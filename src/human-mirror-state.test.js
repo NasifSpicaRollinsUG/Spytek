@@ -126,7 +126,11 @@ test('encrypted Abbie self-model records round-trip without losing self-model fi
   assert.equal(restored.reasoningStances[0].topic, 'renewable energy');
   assert.deepEqual(restored.growthNotes, ['Improved at comparing evidence']);
   assert.equal(restored.everydayState.description, 'feeling curious about a new technical idea');
-  assert.deepEqual(restored, decryptHumanMirrorRecord(encryptHumanMirrorRecord(createEmptyHumanMirrorSelfModel(), secret), secret));
+  const emptyModel = createEmptyHumanMirrorSelfModel();
+  assert.deepEqual(
+    decryptHumanMirrorRecord(encryptHumanMirrorRecord(emptyModel, secret), secret),
+    normalizeHumanMirrorSelfModel(emptyModel)
+  );
 });
 
 test('malformed structured envelopes never leak internal JSON as a WhatsApp reply', () => {
