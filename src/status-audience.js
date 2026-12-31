@@ -176,17 +176,23 @@ export function createStatusAudienceTracker({ resolveAudience } = {}) {
     recordContactUpdates(items) {
       if (!Array.isArray(items)) return;
       for (const item of items) {
-        // Baileys 7.3.0+ signals a deleted saved contact with both fields
-        // explicitly undefined. Metadata-only updates do not change membership.
+        // Baileys also emits contacts.update when someone sends a push name.
+        // That is chat metadata, NOT proof of a saved address-book entry.
+        // Contact removals are the explicit {name: undefined, notify: undefined} event.
         const deleted = item
           && Object.hasOwn(item, 'name')
           && item.name === undefined
           && Object.hasOwn(item, 'notify')
           && item.notify === undefined;
         if (deleted) removeContact(item);
-        else addContact(item);
       }
-      if (items.length) revision += 1;
+    },
+
+    beginPrivacyRefresh() {
+      statusPrivacy = null;
+      privacyUpdatedAt = null;
+      revision += 1;
+      invalidationReason = 'awaiting_fresh_status_privacy_snapshot';
     },
 
     recordMapping(mapping) {
