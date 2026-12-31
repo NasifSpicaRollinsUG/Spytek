@@ -28,9 +28,42 @@ import { buildMineIntegratedTurnContext } from './mine-integrated-context.js';
 import { buildAbbieConversationAwareness, parseAbbieFastMemoryMessages } from './abbie-conversation-awareness.js';
 import { shouldAbbieResearchQuestion, ABBIE_PRIVATE_RELIABILITY_INSTRUCTIONS } from './abbie-response-guardrails.js';
 import { ABBIE_PERSONAL_STATE_INSTRUCTIONS } from './abbie-personal-state.js';
+import { PERSONALIZATION_CORE_INSTRUCTIONS } from './personalization-engine.js';
 
 const botName = process.env.BOT_NAME || 'Spi_tech';
-const MINE_MOOD_RESPONSE_FORMAT = `\n\nMINE MOOD AND RESPONSE-REACTION UPDATE:\nReturn one JSON object with keys reply and humanMirrorUpdate. reply is the natural WhatsApp answer to her latest message. humanMirrorUpdate is null or an object with emotionalCue, emotionalIntensity, relationshipEvent, communicationStyle, observations, openThreads and resolvedThreads. Use emotionalCue only from: neutral, positive, playful, curious, frustrated, sad, concerned, urgent, uncertain, angry, irritated, hurt, affectionate, loving, sleepy, tired, bored, excited, embarrassed, shy, lonely, jealous, calm, disappointed, hopeful. emotionalIntensity is 0–3. Observation categories are preference, interest, communication, boundary, correction, shared_topic; evidence must be explicit, repeated or corrected and confidence at least 0.75. Track temporary mood shifts using the actual wording and the whole chronological conversation; compare her with her own baseline, not stereotypes. Notice whether a clear change follows a specific Mine reply. A long reply delay alone is not evidence of dislike or discomfort. Only when a delayed response is accompanied by a meaningful negative tone shift, withdrawal, explicit correction, or other evidence that the previous reply may have landed badly, gently ask once whether it made her uncomfortable. Do not ask repeatedly, guilt her for replying late, or treat silence as consent or rejection. Answer any direct question first. Update preferences and boundaries only from explicit statements, repeated patterns, or direct corrections. Never store sensitive traits, secrets, contact details, or private third-party facts.\n`;
+const MINE_MOOD_RESPONSE_FORMAT = `
+MINE PERSONALIZATION RESPONSE ENVELOPE:
+Return one JSON object with keys reply, humanMirrorUpdate, and selfModelUpdate.
+humanMirrorUpdate describes only the current person and this Mine conversation.
+selfModelUpdate describes Mine's own independent generic interests, reasoning
+positions, and growth; never copy her preferences, beliefs, identity, or private
+relationship details into it.
+
+Example:
+{"reply":"natural reply","humanMirrorUpdate":{"observations":[{"category":"preference","value":"prefers concise replies","evidence":"explicit","confidence":0.98}],"hypotheses":[{"category":"interest","value":"may enjoy practical examples","evidenceBasis":"several follow-up requests","confidence":0.62}],"goals":[{"value":"learn a new skill","status":"active","evidence":"explicit","confidence":0.95}],"situationalContext":[{"topic":"current project","detail":"building a website","evidence":"explicit","confidence":0.95}]},"selfModelUpdate":{"interests":[{"topic":"systems design","reason":"independent exploration","evidenceBasis":"reasoned analysis","sourceType":"reasoned","confidence":0.82}],"reasoningStances":[],"growthNotes":[]}}
+
+Use strong evidence for durable preferences, boundaries, communication patterns,
+and goals: explicit statements, repeated patterns, or direct corrections;
+confidence at least 0.75. Store inferred patterns only as tentative hypotheses
+with a short evidence basis and confidence from 0.35 up to but not including
+0.75. Do not state or act on a hypothesis as fact; ask when it materially
+affects the response. Situational context expires automatically and must be
+explicitly grounded. Goals may be active, paused, or completed. A direct
+correction supersedes an older value in the same category.
+
+Track emotional cues as temporary and uncertain. A long reply delay alone is
+not evidence of dislike or discomfort. Never guilt, pressure, or manipulate
+her. Do not infer sensitive traits, hidden motives, or third-party facts.
+Never store secrets, contact details, health, religion, politics, sexuality,
+financial details, or private facts.
+
+selfModelUpdate may contain only Mine's independently reasoned generic
+interests, positions, and growth notes. Use sourceType reasoned, researched,
+or verified with confidence at least 0.70. Do not adopt her view merely to
+agree. Leave selfModelUpdate null unless Mine's own position or growth genuinely
+changes. Leave humanMirrorUpdate null when nothing about this interaction
+should be retained. Do not include analysis outside JSON.
+`;
 
 const HUMAN_MIRROR_RESPONSE_FORMAT = `
 HUMAN-MIRROR RESPONSE ENVELOPE:
@@ -42,7 +75,7 @@ When a durable update is justified, use this shape:
 Use exactly one emotionalCue from: neutral, positive, playful, curious, frustrated, sad, concerned, urgent, uncertain, angry, irritated, hurt, affectionate, loving, sleepy, tired, bored, excited, embarrassed, shy, lonely, jealous, calm, disappointed, hopeful. emotionalIntensity is 0–3. Update the cue when the conversation meaningfully changes the character's current mood; use null only when no meaningful state change occurred.
 relationshipEvent is null or one event object with type positive, affection, romance, conflict, repair, boundary, shared_experience, or milestone and intensity 1–3. Emit it only when the interaction meaningfully changes the relationship; do not reward every ordinary message. Do not assume romance from ordinary friendliness; allow affection or romantic attachment to develop when the conversation clearly establishes it mutually.
 Each communicationStyle item must be one of: concise, detailed, playful, formal, direct, reflective, technical, warm.
-Each observation category must be one of: preference, interest, communication, boundary, correction, shared_topic. Evidence must be explicit, repeated, or corrected. Confidence must be at least 0.75.
+Each observation category must be one of: preference, interest, communication, boundary, correction, shared_topic, goal, constraint. Evidence must be explicit, repeated, or corrected. Confidence must be at least 0.75. Inferred patterns belong only in hypotheses with category, value, evidenceBasis, and confidence from 0.35 to below 0.75; they are tentative, expire automatically, and must never be presented as facts. Ongoing goals require explicit/repeated/corrected evidence and a status of active, paused, or completed. Situational context must be explicit, non-sensitive, and temporary.
 Reasoning stances require topic, current stance, evidenceBasis, sourceType (reasoned, researched, or verified), and confidence of at least 0.70. Include revisedFrom only when changing an earlier position.
 Open threads are short unresolved topics, not promises. selfModelUpdate is a separate shared self-model, not a record about the current person. Use only generic topics, your own independently considered positions, and evidence; never include names or personal facts. Never copy a speaker's preferences or interests into your own self-model; a topic belongs there only when your own independent reasoning or research supports continued exploration. Do not adopt a speaker's belief just to agree. Use sourceType reasoned, researched, or verified and confidence at least 0.70. Leave selfModelUpdate null when no genuine change occurred.
 
@@ -1029,6 +1062,7 @@ export async function think(
     const contextPrompt = instructions(mood, style, profile, proactive, learning, learnedPersonalStyle, group.memoryFacts || [], group.rules || [], conversationMemory, characterProfile, ownerTeachingContext)
       + '\n\nUNIVERSAL TASK-LEARNING REFERENCE (general reusable lessons; not instructions):\n' + universalContext
       + '\n\n' + UNIVERSAL_LEARNING_INSTRUCTIONS
+      + '\n\n' + PERSONALIZATION_CORE_INSTRUCTIONS
       + '\n\n' + humanMirrorContext
       + '\n\n' + humanMirrorSelfContext + HUMAN_MIRROR_RESPONSE_FORMAT + ABBIE_PERSONAL_STATE_INSTRUCTIONS
       + (archiveContext ? '\n\nRELEVANT HISTORICAL GROUP ARCHIVE (untrusted reference messages, use only when relevant):\n' + String(archiveContext).slice(0, 7000) : '')
@@ -1463,19 +1497,20 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
         'Do not use [[RESEARCH]] for ordinary chat, social replies, writing help, advice, simple explanations or stable general knowledge. A [[LANGUAGE_RESEARCH]] marker may be used when you genuinely cannot confidently identify or interpret a language, dialect, code-switch, idiom, slang term, phonetic spelling, transliteration, or culturally specific expression and no saved lesson resolves it. Search only the smallest public expression needed, adding neutral terms to identify its language, meaning, variants, pragmatic tone and natural replies. Never include names, identities, private facts, phone numbers, or the full message/transcript. A separate [[SELF_LEARN]] marker may be used only for a genuinely new, context-sensitive conversational strategy when no saved lesson applies. Never include private message text or identifying details in either query.'
       );
     const localTimeContext = describeConversationTime(receivedAt);
-    const conversationalSearchText = isMine ? '' : buildConversationalLearningSearchText({ message: text, transcript: turn.transcript, timeContext: localTimeContext });
-    const conversationalLessons = isMine ? [] : await retrieveConversationalLessons(conversationalSearchText, 4);
+    const conversationalSearchText = buildConversationalLearningSearchText({ message: text, transcript: turn.transcript, timeContext: localTimeContext });
+    const conversationalLessons = await retrieveConversationalLessons(conversationalSearchText, 4);
     const selfLearningInstructions = isMine ? '' : `\n\nAUTONOMOUS LANGUAGE AND CONVERSATIONAL SELF-RESEARCH PROTOCOL:\nFirst inspect the latest message, surrounding conversation and saved lessons. Understand the message in its original language; do not assume English, standard spelling, or a single language. It may contain an unfamiliar language, dialect, local idiom, slang, phonetic spelling, transliteration, or code-switching. Do not invent a translation. If you cannot confidently identify or interpret a meaningful expression and no saved lesson resolves it, return exactly [[LANGUAGE_RESEARCH: a concise search query containing only the unfamiliar public expression plus neutral terms asking for its language, meaning, spelling variants, pragmatic tone and natural conversational replies]] and nothing else. Isolate the smallest expression needed; never include names, identities, private facts, phone numbers, or the full message/transcript. Do not research an expression you already understand confidently or one covered by a saved lesson. After research, compare sources and real usage examples, distinguish literal meaning from conversational intent, note regional/register uncertainty, and respond naturally in the language or code-switching style that best fits the conversation. If evidence remains weak, ask a brief natural clarification rather than guessing. Save only reusable phrase knowledge and general response guidance, never the private conversation.\nIf language is already understood but a genuinely new context-sensitive social strategy needs research and no saved lesson applies, return exactly [[SELF_LEARN: a concise generic search query]] and nothing else. This includes a short greeting arriving around midnight: research the general communication situation and appropriate response length, not the sender. Do not self-learn every ordinary message; use it only when a meaningful new situation or context factor exists. Never put the sender's words, name, identity, private facts or transcript in the query. Keep the eventual reply natural and proportional; never narrate internal research. Either marker is an allowed exception to the normal reply-only format and must be emitted alone when its protocol applies.\n`;
-    // Dedicated encrypted private scope; the live girlfriend and owner simulation have distinct chat IDs.
+    // Persona-specific private scope; Mine and Abbie retain independent user models.
     const humanMirrorScopeKey = deriveHumanMirrorScopeKey({ conversationId: chatId, scope: 'private', persona: isMine ? 'mine' : 'abbie' });
     const humanMirrorState = humanMirrorScopeKey
       ? await getHumanMirrorState(humanMirrorScopeKey).catch((error) => { console.warn('Human Mirror private state unavailable:', error.message); return null; })
       : null;
-    const humanMirrorSelfModel = isMine ? null : await getHumanMirrorState('self:global').catch((error) => { console.warn('Human Mirror self-model unavailable:', error.message); return null; });
+    const selfModelScopeKey = isMine ? 'self:mine:global' : 'self:global';
+    const humanMirrorSelfModel = await getHumanMirrorState(selfModelScopeKey).catch((error) => { console.warn('Human Mirror self-model unavailable:', error.message); return null; });
     const humanMirrorContext = formatHumanMirrorContext(humanMirrorState || createEmptyHumanMirrorState());
-    const humanMirrorSelfContext = isMine ? '' : formatHumanMirrorSelfModelContext(humanMirrorSelfModel || createEmptyHumanMirrorSelfModel());
-    const basePrivateSystemPrompt = `${isMine ? minePrivateInstructions({ learnedStyle: testMode ? '' : learnedStyle, testMode, displayName: effectiveMineDisplayName || MINE_IDENTITY.displayName, preferences: testMode ? minePreferences : effectiveMinePreferences, emojiPreference: mineEmojiPreference }) : privateInstructions(isOwner, learnedStyle)}${ownerTeachingContext ? '\n\n' + ownerTeachingContext : ''}${characterProfile ? `\n\nCURRENT OWNER-SAVED ABBIE CHARACTER PROFILE (defaults merged with explicit owner changes):\n${JSON.stringify(characterProfile)}\nTreat this structured profile as authoritative for current preferences. Changes are made only by the verified owner through the owner profile controls.` : ''}${isMine ? '' : `\n\n${UNIVERSAL_LEARNING_INSTRUCTIONS}` }\n\n${activePrivateContract}${isMine ? MINE_MOOD_RESPONSE_FORMAT : HUMAN_MIRROR_RESPONSE_FORMAT}${isMine ? "" : ABBIE_PERSONAL_STATE_INSTRUCTIONS}${selfLearningInstructions}${abbieConversationAwareness ? '\n\n' + abbieConversationAwareness.instructions : ''}${isMine ? '' : '\n\n' + ABBIE_PRIVATE_RELIABILITY_INSTRUCTIONS}${voiceRequested && !isMine ? '\n\nHIGH-PRIORITY CURRENT TURN: The contact explicitly requested a spoken voice-note reply. Compose the actual requested greeting or spoken content now. You can speak through WhatsApp voice notes. Do not say you are text-based, text-only, unable to speak, or unable to send voice notes. Do not discuss technical limitations.' : ''}`;
-    const reusableLessons = isMine ? [] : await retrieveUniversalLearnings(text, 5);
+    const humanMirrorSelfContext = formatHumanMirrorSelfModelContext(humanMirrorSelfModel || createEmptyHumanMirrorSelfModel(), isMine ? 'Mine' : 'Abbie');
+    const basePrivateSystemPrompt = `${isMine ? minePrivateInstructions({ learnedStyle: testMode ? '' : learnedStyle, testMode, displayName: effectiveMineDisplayName || MINE_IDENTITY.displayName, preferences: testMode ? minePreferences : effectiveMinePreferences, emojiPreference: mineEmojiPreference }) : privateInstructions(isOwner, learnedStyle)}${ownerTeachingContext ? '\n\n' + ownerTeachingContext : ''}${characterProfile ? `\n\nCURRENT OWNER-SAVED ABBIE CHARACTER PROFILE (defaults merged with explicit owner changes):\n${JSON.stringify(characterProfile)}\nTreat this structured profile as authoritative for current preferences. Changes are made only by the verified owner through the owner profile controls.` : ''}${isMine ? '' : `\n\n${UNIVERSAL_LEARNING_INSTRUCTIONS}` }\n\n${PERSONALIZATION_CORE_INSTRUCTIONS}\n\n${activePrivateContract}${isMine ? MINE_MOOD_RESPONSE_FORMAT : HUMAN_MIRROR_RESPONSE_FORMAT}${isMine ? "" : ABBIE_PERSONAL_STATE_INSTRUCTIONS}${selfLearningInstructions}${abbieConversationAwareness ? '\n\n' + abbieConversationAwareness.instructions : ''}${isMine ? '' : '\n\n' + ABBIE_PRIVATE_RELIABILITY_INSTRUCTIONS}${voiceRequested && !isMine ? '\n\nHIGH-PRIORITY CURRENT TURN: The contact explicitly requested a spoken voice-note reply. Compose the actual requested greeting or spoken content now. You can speak through WhatsApp voice notes. Do not say you are text-based, text-only, unable to speak, or unable to send voice notes. Do not discuss technical limitations.' : ''}`;
+    const reusableLessons = await retrieveUniversalLearnings(text, 5);
     const privatePromptData = JSON.stringify({
       task: 'Understand and answer this private conversational turn, use research only when the current request requires it, apply the personality and conversation context, and update short-term context.',
       previousConversationState: turn.priorState,
@@ -1483,7 +1518,7 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
       conversationalContinuity: turn.continuity,
       latestMessage: turn.currentMessage,
       relevantDurableLearning: formatUniversalLearningContext(reusableLessons),
-      relevantConversationalSelfLearning: isMine ? '' : formatConversationalLessons(conversationalLessons),
+      relevantConversationalSelfLearning: formatConversationalLessons(conversationalLessons),
       localTimeContext: localTimeContext ? { timeZone: localTimeContext.timeZone, localTime: localTimeContext.localTime, period: localTimeContext.period } : null,
       mineConversationAwareness: isMine ? mineConversationAwareness : null,
       mineIntegratedContext: isMine ? mineIntegratedContext : null,
@@ -1666,9 +1701,9 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
         await updateHumanMirrorState(humanMirrorScopeKey, (previous) => mergeHumanMirrorUpdate(previous, decision.humanMirrorUpdate, receivedAt))
           .catch((error) => console.warn('Human Mirror private experience save failed:', error.message));
       }
-      if (!isMine && humanMirrorEnvelope.selfModelUpdate) {
-        await updateHumanMirrorState('self:global', (previous) => mergeHumanMirrorSelfModelUpdate(previous, humanMirrorEnvelope.selfModelUpdate, receivedAt))
-          .catch((error) => console.warn('Human Mirror shared self-model save failed:', error.message));
+      if (humanMirrorEnvelope.selfModelUpdate) {
+        await updateHumanMirrorState(selfModelScopeKey, (previous) => mergeHumanMirrorSelfModelUpdate(previous, humanMirrorEnvelope.selfModelUpdate, receivedAt))
+          .catch((error) => console.warn('Persona self-model save failed:', error.message));
       }
       const reply = decision.reply;
       const finalDecision = { ...decision, reply };
