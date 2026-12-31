@@ -18,10 +18,15 @@ test('feature awareness context contains only the maintained capability inventor
   assert.match(context, /Abbie and Mine keep separate identities/);
 });
 
-test('feature announcement cycle safely skips when no WhatsApp socket is available', async () => {
-  assert.deepEqual(await processFeatureAwarenessAnnouncements(null), { sent: 0, skipped: 0 });
+test('automatic release alerts are never sent to private chats', async () => {
+  let sends = 0;
+  const socket = { sendMessage: async () => { sends += 1; } };
+  assert.deepEqual(await processFeatureAwarenessAnnouncements(socket), {
+    sent: 0, skipped: 0, delivery: 'status-only'
+  });
+  assert.equal(sends, 0);
 });
 
-test('feature announcement uses the exact short release alert', () => {
-  assert.equal(normalizeFeatureAnnouncement(), ' New Abbie Updates, use !updates to check out.');
+test('private feature-alert wording is retired', () => {
+  assert.equal(normalizeFeatureAnnouncement(), null);
 });
