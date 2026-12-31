@@ -14,6 +14,6 @@ test('group response path does not call the removed playful flirt helper', async
 test('group response path uses the provider reasoning pipeline and parses its response envelope', async () => {
   const brain = await readFile(new URL('../src/brain.js', import.meta.url), 'utf8');
   const groupThink = brain.slice(brain.indexOf('export async function think('));
-  assert.match(groupThink, /const groupHumanResponse = createHumanResponse\(/);
   assert.match(groupThink, /responseMeta = await askAIProviders\(/);
+  assert.match(groupThink, /parseHumanMirrorResponse\(responseMeta\?\.text \|\| null\)/);
 });
