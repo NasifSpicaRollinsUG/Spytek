@@ -90,12 +90,12 @@ test('conversation continuity flags when an apology or pause template has alread
 
 
 test('Abbie has one shared core personality and reserves the sister relationship for Nasif', () => {
-  assert.match(ABBIE_PERSONA_INSTRUCTIONS, /one consistent, warm, playful, thoughtful, expressive younger-sister/);
+  assert.match(ABBIE_PERSONA_INSTRUCTIONS, /one consistent, warm, playful, thoughtful and expressive personality/);
   assert.match(ABBIE_PERSONA_INSTRUCTIONS, /Nasif is your brother/);
   assert.match(ABBIE_PERSONA_INSTRUCTIONS, /Do not call other users your brothers or sisters/);
   assert.match(ABBIE_PERSONA_INSTRUCTIONS, /core personality, not a colder or inferior version/);
   assert.match(ABBIE_PERSONA_INSTRUCTIONS, /kind-hearted, affectionate in an appropriate way, caring, respectful/);
-  assert.match(ABBIE_PERSONA_INSTRUCTIONS, /lovely, thoughtful younger-sister-style individual/);
+  assert.match(ABBIE_PERSONA_INSTRUCTIONS, /lovely, thoughtful and warm individual/);
 });
 
 test('Abbie stays in her personal identity and does not narrate technical machinery', () => {

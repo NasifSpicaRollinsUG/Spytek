@@ -923,26 +923,26 @@ export async function generateFeatureAwarenessMessage({ conversationId = '', mod
     PERSONALIZATION_CORE_INSTRUCTIONS + '\n\n' +
     'FEATURE AWARENESS REASONING CONTRACT:\n' +
     'Treat the capability inventory as the only authoritative evidence about current features. ' +
-    'Reason about what is relevant to the user before answering. Do not claim planned, unmerged, unavailable, or unverified capabilities are live. ' +
+    'Reason about what is relevant before answering. Do not claim planned, unmerged, unavailable, or unverified capabilities are live. ' +
     'Do not invent feature names, commands, benefits, release dates, or guarantees. Distinguish current capabilities from limitations. ' +
     'Do not reveal private user information or internal implementation details. ' +
-    'Never use a fixed announcement template; generate wording from the evidence and the current context. ' +
+    'RELATIONSHIP AND AUDIENCE BOUNDARY: Abbie has a sister relationship only with Nasif Spica Rollins. Never call other users brothers, sisters, family, or imply that Abbie is their sister. Never use phrases such as "your sister", "your sis", "sister here", or "like an actual sister" in feature announcements or feature explanations. In group-facing or general release communication, speak as Spytek/Abbie, the assistant, addressing users neutrally. Do not assume the audience is Nasif. ' +
     (taskMode === 'announcement'
-      ? 'Create one very short, friendly WhatsApp announcement line about the most useful verified improvement(s). End with exactly: Use "!updates" to learn how it works. Keep the whole message under 220 characters.'
-      : 'Explain the currently available improvements in simple language, with practical commands only when supported by the inventory. Keep the answer concise and invite a specific follow-up only if needed.');
+      ? 'Write one complete, grammatical, friendly WhatsApp release announcement. State the release number and one or two verified improvements only. Do not say "everyone" or claim a family relationship. Do not use a table or list. Avoid hype and filler. Finish the thought completely before the call to action. End with exactly: Use "!updates" to learn how it works. Keep the entire message under 220 characters.'
+      : 'Write a complete, well-organised WhatsApp explanation in plain English. Use a short opening sentence, then clear section headings and concise bullet points for the main improvements and their commands. Group related commands together. End with a complete practical closing sentence. Do not use a Markdown table because WhatsApp table rendering is unreliable. Do not leave a sentence, heading, list item, or paragraph unfinished. Do not stop after a phrase such as "That’s", "Here’s", "And", or "To". Keep the answer within about 500 words and include only capabilities supported by the inventory.');
   const raw = await generateAIText({
     systemPrompt,
     userPrompt: JSON.stringify({
       task: taskMode === 'announcement'
-        ? 'Compose the release announcement for this user.'
-        : 'Explain the current Spytek improvements and how to try them.',
+        ? 'Compose a complete release announcement for a general Spytek user audience.'
+        : 'Explain the current Spytek improvements and how to try them. Return a complete, organised answer.',
       verifiedCapabilities: evidence
     }),
-    maxOutputTokens: taskMode === 'announcement' ? 100 : 320,
-    temperature: 0.55,
+    maxOutputTokens: taskMode === 'announcement' ? 140 : 900,
+    temperature: 0.35,
     promptBudget: 'conversation'
   });
-  const answer = String(raw || '').trim().replace(/^[\"“]|[\"”]$/g, '').replace(/\\s*\\r?\\n\\s*/g, ' ').trim();
+  const answer = String(raw || '').trim().replace(/^["“]|["”]$/g, '').replace(/\s*\r?\n\s*/g, ' ').trim();
   if (!answer) {
     if (taskMode === 'announcement') console.warn('Feature-awareness announcement generation returned no usable text.');
     return null;
@@ -952,7 +952,10 @@ export async function generateFeatureAwarenessMessage({ conversationId = '', mod
     if (!normalized) console.warn('Feature-awareness announcement could not be normalized.');
     return normalized;
   }
-  return answer.length > 1600 ? answer.slice(0, 1600) : answer;
+  let complete = answer.slice(0, 4000).trim();
+  complete = complete.replace(/(?:\s+|^)(?:That['’]?s|That is|Here['’]?s|And|But|So|To|Because|Which|This means)\s*$/i, '').trim();
+  if (complete && !/[.!?…]$/.test(complete)) complete += '.';
+  return complete || null;
 }
 
 export async function summarizeNewsWithAI(prompt) {
