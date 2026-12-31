@@ -31,7 +31,7 @@ import { generateMineProactiveMessage } from './brain.js';
 import { findOwnerPrivateChatJid, processOwnerGreeting, recordOwnerActivity } from './owner-greetings.js';
 import { processDueSuspensions } from './moderation.js';
 import { processGroupIntelligenceSchedules } from './group-intelligence.js';
-import { isWhatsAppStatusMessage, saveStatusUpdate, updateStatusMute } from './status-intelligence.js';
+import { isWhatsAppStatusMessage, purgeExpiredStatusUpdates, saveStatusUpdate, updateStatusMute } from './status-intelligence.js';
 
 const makeWASocket =
   typeof baileys.default === 'function'
@@ -162,6 +162,24 @@ registerDashboardRoutes(
 const server = app.listen(PORT, () => {
   console.log(`Spytek server listening on port ${PORT}`);
   void recordSpiTechEvent({ eventType: 'bot_started', scope: 'system', outcome: 'started', component: 'runtime' });
+});
+
+let statusCleanupRunning = false;
+const statusCleanupTimer = setInterval(async () => {
+  if (statusCleanupRunning || shuttingDown) return;
+  statusCleanupRunning = true;
+  try {
+    const removed = await purgeExpiredStatusUpdates();
+    if (removed) console.info('Spytek Status Intelligence expired ' + removed + ' old Status record(s).');
+  } catch (error) {
+    recordRuntimeError('Status retention cleanup', error);
+  } finally {
+    statusCleanupRunning = false;
+  }
+}, 5 * 60 * 1000);
+statusCleanupTimer.unref?.();
+void purgeExpiredStatusUpdates().catch((error) => {
+  console.warn('Initial Status retention cleanup failed:', error.message);
 });
 
 // Resume 24-hour suspensions from persistent storage after deploys/restarts.
