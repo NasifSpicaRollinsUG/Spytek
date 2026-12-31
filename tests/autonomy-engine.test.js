@@ -4,14 +4,21 @@ import {
   DEFAULT_AUTONOMY_SETTINGS,
   normalizeAutonomySettings,
   parseAutonomyDecision,
-  collectStatusRecipients
+  MAX_STATUS_POSTS_PER_DAY,
+  getKampalaDateKey,
+  getStatusPostsToday,
+  canPublishStatusToday,
+  recordStatusPostForDay
 } from '../src/autonomy-engine.js';
 
-test('autonomy defaults to the explicitly selected high-autonomy configuration', () => {
+test('autonomy keeps Status publishing disabled until explicit approval and audience readiness', () => {
   const settings = normalizeAutonomySettings();
   assert.equal(settings.enabled, true);
   assert.equal(settings.scope, 'all_authorized');
-  assert.equal(settings.statusAutoPublish, true);
+  assert.equal(settings.statusAutoPublish, false);
+  assert.equal(settings.statusPublisherAuthorized, false);
+  assert.equal(settings.statusAudienceReady, false);
+  assert.equal(MAX_STATUS_POSTS_PER_DAY, 2);
   assert.deepEqual(settings.lastGroupActions, {});
   assert.deepEqual(settings.audit, []);
   assert.equal(DEFAULT_AUTONOMY_SETTINGS.enabled, true);
@@ -43,6 +50,33 @@ test('planner accepts only known action types and bounded content', () => {
   assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', prompt: 'short' })), null);
 });
 
+test('legacy status enablement cannot bypass owner approval and audience readiness', () => {
+  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true }).statusAutoPublish, false);
+  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true }).statusAutoPublish, false);
+  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true, statusAudienceReady: true }).statusAutoPublish, true);
+});
+
+test('Status quota is a maximum of two per Kampala calendar day, not a 24-hour target', () => {
+  const first = new Date('2026-12-31T02:00:00.000Z');
+  const second = new Date('2026-12-31T14:00:00.000Z');
+  assert.equal(getKampalaDateKey(first), '2026-12-31');
+  let state = normalizeAutonomySettings();
+  assert.equal(canPublishStatusToday(state, first), true);
+  state = recordStatusPostForDay(state, first);
+  assert.equal(getStatusPostsToday(state, second), 1);
+  assert.equal(canPublishStatusToday(state, second), true);
+  state = recordStatusPostForDay(state, second);
+  assert.equal(getStatusPostsToday(state, second), 2);
+  assert.equal(canPublishStatusToday(state, second), false);
+  assert.equal(recordStatusPostForDay(state, second), null);
+});
+
+test('Status format remains a model decision between text, image or skip', () => {
+  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_text', text: 'A considered thought worth sharing today.' })).action, 'status_text');
+  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', prompt: 'A creative abstract visual about curiosity' })).action, 'status_image');
+  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'none' })).action, 'none');
+});
+
 test('planner accepts fenced JSON and rejects arrays or unsupported actions', () => {
   const result = parseAutonomyDecision('```json\n{"action":"none"}\n```');
   assert.deepEqual(result, { action: 'none', text: '', prompt: '' });
@@ -55,21 +89,4 @@ test('planner never accepts unbounded generated strings', () => {
     action: 'group_audio',
     text: 'a'.repeat(901)
   })), null);
-});
-
-test('status recipient collection includes only verified WhatsApp user JIDs', () => {
-  const recipients = collectStatusRecipients([
-    { participants: [
-      { id: '256700000001@s.whatsapp.net' },
-      { id: 'member-one@lid' },
-      { phoneNumber: '+256 700 000 002' },
-      { id: '120363000000000000@g.us' }
-    ] }
-  ], '256700000099:4@s.whatsapp.net');
-  assert.deepEqual(recipients.sort(), [
-    '256700000001@s.whatsapp.net',
-    '256700000002@s.whatsapp.net',
-    '256700000099:4@s.whatsapp.net',
-    'member-one@lid'
-  ].sort());
 });

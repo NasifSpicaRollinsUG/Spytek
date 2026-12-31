@@ -4,17 +4,19 @@ import { getGroupActivityOverview } from './group-intelligence.js';
 import { requestCloudflareImage } from './image-generation.js';
 import { createVoiceNote } from './voice.js';
 
-const STATUS_JID = 'status@broadcast';
 const CYCLE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const GROUP_COOLDOWN_MS = 24 * 60 * 60 * 1000;
-const STATUS_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const MAX_STATUS_POSTS_PER_DAY = 2;
 const MAX_AUDIT_ENTRIES = 100;
 const MAX_GROUP_ACTIONS_PER_CYCLE = 1;
 
 export const DEFAULT_AUTONOMY_SETTINGS = Object.freeze({
   enabled: true,
   scope: 'all_authorized',
-  statusAutoPublish: true,
+  statusAutoPublish: false,
+  statusPublisherAuthorized: false,
+  statusAudienceReady: false,
+  statusPostsByDate: {},
   lastCycleAt: null,
   lastStatusAt: null,
   lastGroupActions: {},
@@ -28,10 +30,48 @@ export function normalizeAutonomySettings(value = {}) {
     ...source,
     enabled: source.enabled !== false,
     scope: 'all_authorized',
-    statusAutoPublish: source.statusAutoPublish !== false,
+    // A legacy true flag is not authorisation. Publishing requires a separate
+    // one-time owner approval and a current, fully resolved WhatsApp audience.
+    statusAutoPublish: source.statusAutoPublish === true && source.statusPublisherAuthorized === true && source.statusAudienceReady === true,
+    statusPublisherAuthorized: source.statusPublisherAuthorized === true,
+    statusAudienceReady: source.statusAudienceReady === true,
+    statusPostsByDate: source.statusPostsByDate && typeof source.statusPostsByDate === 'object' && !Array.isArray(source.statusPostsByDate) ? source.statusPostsByDate : {},
     lastGroupActions: source.lastGroupActions && typeof source.lastGroupActions === 'object' && !Array.isArray(source.lastGroupActions) ? source.lastGroupActions : {},
     audit: Array.isArray(source.audit) ? source.audit.slice(-MAX_AUDIT_ENTRIES) : []
   };
+}
+
+export function getKampalaDateKey(value = Date.now()) {
+  const date = value instanceof Date ? value : new Date(Number(value));
+  if (!Number.isFinite(date.getTime())) throw new TypeError('A valid date is required.');
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Kampala', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(date);
+  const fields = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return fields.year + '-' + fields.month + '-' + fields.day;
+}
+
+export function getStatusPostsToday(settings = {}, now = Date.now()) {
+  const normalized = normalizeAutonomySettings(settings);
+  return Math.max(0, Math.floor(Number(normalized.statusPostsByDate[getKampalaDateKey(now)]) || 0));
+}
+
+export function canPublishStatusToday(settings = {}, now = Date.now()) {
+  return getStatusPostsToday(settings, now) < MAX_STATUS_POSTS_PER_DAY;
+}
+
+export function recordStatusPostForDay(settings = {}, now = Date.now()) {
+  const normalized = normalizeAutonomySettings(settings);
+  const day = getKampalaDateKey(now);
+  const count = getStatusPostsToday(normalized, now);
+  if (count >= MAX_STATUS_POSTS_PER_DAY) return null;
+  const statusPostsByDate = Object.fromEntries(
+    Object.entries(normalized.statusPostsByDate)
+      .filter(([key, value]) => /^\\d{4}-\\d{2}-\\d{2}$/.test(key) && Number(value) > 0)
+      .slice(-6)
+  );
+  statusPostsByDate[day] = count + 1;
+  return { ...normalized, statusPostsByDate, lastStatusAt: new Date(now instanceof Date ? now.getTime() : Number(now)).toISOString() };
 }
 
 export function parseAutonomyDecision(value) {
@@ -83,8 +123,11 @@ async function generateDecision({ scope, groupName = '', summary = null }) {
     'Do not create political persuasion, targeted advertising, harassment, adult content, medical advice or financial promises.',
     'Prefer action=none unless a genuinely useful, timely and non-repetitive contribution is justified.',
     'For group messages, only create a low-pressure, inclusive conversation starter or a useful general group note. Do not pretend to know a specific event.',
-    'For statuses, create original general-interest content that does not claim to represent the owner personally.',
-    'For image actions, provide a visual prompt only; do not include text that makes unsupported factual claims.',
+    'For statuses, create an original natural blend of intelligence, creativity, humour and reflection, grounded in Abbie’s verified knowledge and personality. Do not claim to represent the owner personally.',
+    'Choose the format yourself for each worthwhile post: status_text when the idea is strongest in words; status_image only when an original visual materially improves it and an approved no-cost image source is available. Never force a rotation or choose an image merely for variety. Prefer none when neither format adds value.',
+    'A maximum of two Status posts may be published per Kampala calendar day. This is a ceiling, never a posting target. Zero or one post is completely acceptable.',
+    'For image actions, provide a visual prompt only; do not include text that makes unsupported factual claims. Do not rely on a paid image-generation service.',
+    'Never publish unless the owner has explicitly authorised the publisher and the exact current WhatsApp Status audience has been resolved from synced privacy settings. Never derive viewers from group membership.',
     'Return exactly one JSON object: {"action":"none|group_text|group_image|group_audio|status_text|status_image","text":"...","prompt":"..."}.'
   ].join('\n');
   const userPrompt = JSON.stringify({
@@ -94,7 +137,9 @@ async function generateDecision({ scope, groupName = '', summary = null }) {
     aggregateActivity: summary,
     constraints: {
       groupMessagesAtMostOnePerGroupPer24Hours: true,
-      statusAtMostOnePer24Hours: true,
+      statusMaximumPerKampalaCalendarDay: MAX_STATUS_POSTS_PER_DAY,
+      statusLimitIsCeilingNotQuota: true,
+      aiChoosesTextOrCreativePhoto: true,
       noPrivateChatBroadcasts: true,
       noInventedPersonalFacts: true
     }
@@ -177,49 +222,17 @@ async function runGroupAutonomy(sock, now) {
   return actions;
 }
 
-export function collectStatusRecipients(groups = [], ownJid = '') {
-  const recipients = new Set();
-  const add = (value) => {
-    const jid = String(value || '').trim();
-    if (/^\d+(?::\d+)?@s\.whatsapp\.net$/.test(jid) || /^[-\w.]+@lid$/.test(jid)) recipients.add(jid);
-  };
-  add(ownJid);
-  for (const group of groups) {
-    for (const participant of group?.participants || []) {
-      if (typeof participant === 'string') add(participant);
-      else {
-        add(participant?.id);
-        add(participant?.jid);
-        add(participant?.lid);
-        const phone = String(participant?.phoneNumber || '').replace(/\D/g, '');
-        if (phone.length >= 7 && phone.length <= 15) add(phone + '@s.whatsapp.net');
-      }
-    }
-  }
-  return [...recipients].slice(0, 1024);
-}
-
-async function runStatusAutonomy(sock, now) {
-  const settings = normalizeAutonomySettings((await getBotSettings()).autonomy);
-  if (!settings.statusAutoPublish) return false;
-  const lastAt = new Date(settings.lastStatusAt || 0).getTime();
-  if (Number.isFinite(lastAt) && now - lastAt < STATUS_COOLDOWN_MS) return false;
-
-  const groups = await getParticipatingGroups(sock);
-  const statusJidList = collectStatusRecipients(groups, sock.user?.id || '');
-  if (!statusJidList.length) {
-    await recordAudit(auditEntry('status_cycle', 'skipped_no_verified_recipients', { scope: 'status' }));
-    return false;
-  }
-  const decision = await generateDecision({ scope: 'whatsapp_status' });
-  if (!decision || !['status_text', 'status_image'].includes(decision.action)) return false;
-  const content = await createMedia(decision);
-  // Baileys status broadcast is distinct from a normal chat recipient.
-  await sock.sendMessage(STATUS_JID, content, { broadcast: true, statusJidList });
-  await recordAudit(auditEntry(decision.action, 'accepted_by_whatsapp', { scope: 'status' }), {
-    lastStatusAt: new Date(now).toISOString()
-  });
-  return true;
+async function runStatusAutonomy() {
+  // The previous implementation guessed viewers from group participants.
+  // That is not equivalent to the linked account's WhatsApp Status privacy
+  // setting. Keep publishing stopped until the replacement publisher captures
+  // current statusPrivacy, complete contacts and LID mappings, obtains the
+  // one-time owner approval, and enforces the two-post daily ceiling.
+  await recordAudit(auditEntry('status_cycle', 'blocked_until_privacy_safe_publisher', {
+    scope: 'status',
+    maxPostsPerKampalaDay: MAX_STATUS_POSTS_PER_DAY
+  }));
+  return false;
 }
 
 let cycleRunning = false;
@@ -252,7 +265,7 @@ export async function processAutonomyCycle(sock, now = Date.now()) {
     catch (error) {
       await recordAudit(auditEntry('group_cycle', 'failed', { error: String(error?.message || error).slice(0, 240) }));
     }
-    try { statusPublished = await runStatusAutonomy(sock, safeNow); }
+    try { statusPublished = await runStatusAutonomy(); }
     catch (error) {
       await recordAudit(auditEntry('status_cycle', 'failed', { error: String(error?.message || error).slice(0, 240) }));
     }
