@@ -91,7 +91,7 @@ import { learnExplicitMemberFacts, recordMemberCommunicationSample, getMemberSoc
 
 const prefix = process.env.BOT_PREFIX || '!';
 const personalizationResetConfirmations = createMemoryResetConfirmations();
-const GIRLFRIEND_QUICK_GUIDE = 'Chat naturally, ask me about Spica, type !guide for help, or say “show my personalization” to review what I have learned. Say “forget my personalization” to clear it after confirmation. You can pause me anytime with !mine off.';
+const GIRLFRIEND_QUICK_GUIDE = 'Chat naturally, ask me about Spica, type !guide for help, or use !updates to learn about Spytek improvements. Say “show my personalization” to review what I have learned. Say “forget my personalization” to clear it after confirmation. You can pause me anytime with !mine off.';
 
 // Privacy-safe diagnostics: log JID types only, never phone numbers or raw identifiers.
 const jidKind = (value) => {
@@ -1630,6 +1630,7 @@ async function handleMessageInternal(sock, message) {
           `Commands:\n` +
           `${prefix}help\n` +
           `${prefix}about (what I do here)\n` +
+          `${prefix}updates (learn about current improvements)\n` +
           `${prefix}personalization show|clear|confirm|cancel (your private profile for this group)\n` +
           `${prefix}wake (any member can wake Spi_tech for the whole group)\n` +
           `${prefix}sleep (top active non-admin participant only)\n` +
