@@ -100,7 +100,7 @@ export async function getStatusAuthorPersonalization(record = {}) {
   }
 }
 
-function buildStatusPrompt(record, verifiedOwner, authorContext, retry = false) {
+export function buildStatusPrompt(record, verifiedOwner, authorContext, retry = false) {
   const kind = record.kind === 'group' ? 'group Status' : 'personal Status';
   return [
     'Evaluate this WhatsApp Status as Abbie, Spytek’s AI assistant.',
@@ -111,9 +111,9 @@ function buildStatusPrompt(record, verifiedOwner, authorContext, retry = false) 
     'PERSONALIZED RESPONSE PROCEDURE: Establish Abbie’s identity and the verified author identity. Consider only this author’s correctly scoped Human Mirror: explicit and repeated preferences, communication style, interests, ongoing goals, temporary context and evidence-backed relationship events. Separate reliable observations from tentative hypotheses; do not treat hypotheses as facts. Interpret the Status in its current context, decide what reaction is proportionate, and whether a personal private reply is genuinely warranted. Review the candidate for accuracy, privacy, boundaries, relevance and natural tone. Never reveal profile details or internal analysis in the response.',
     'Never infer sensitive traits, private circumstances, hidden motives, relationships, location, health, finances, religion, politics, or consent.',
     'Do not flirt, pressure, guilt, argue, advertise, or create emotional dependency.',
-    'A reply is a private WhatsApp message to the author, not a public comment. Use it only when a concise, natural response is warranted.',
+    'A reply is a private WhatsApp message to the author, not a public comment. Use it when a concise, natural response is warranted. Be genuinely curious about a new Status: notice meaningful details actually present in its text or caption, and when there is a natural opening, start a friendly conversation with one specific, open-ended question. Prefer a question that invites the author to share more about the moment, idea, activity or story they chose to post. Do not interrogate, ask multiple questions, fish for sensitive information, or manufacture curiosity about unseen media. If the Status contains no meaningful detail and no safe natural opening, a reaction alone is appropriate.',
     'For group Status, only an emoji reaction is permitted; never send a group message or private reply from this feature.',
-    'Do not repeat generic praise or invent shared experiences or facts.',
+    'Do not repeat generic praise or invent shared experiences or facts. A conversation starter should respond to this Status, not feel like a random greeting. Keep it brief, warm and easy to answer; avoid ending every reply with a question when no genuine curiosity exists.',
     verifiedOwner
       ? 'The author is verified as Nasif Spica Rollins. Abbie may naturally use their established sister relationship when relevant, without forcing it into the response.'
       : 'The author is not verified as Nasif Spica Rollins. Abbie must remain neutral and must not imply a sibling or family relationship.',
@@ -188,7 +188,7 @@ export async function processStatusInteraction(sock, message) {
       const raw = await generateAIText({
         systemPrompt,
         userPrompt: buildStatusPrompt(record, isVerifiedOwnerAuthor(record), authorContext, attempt > 0),
-        maxOutputTokens: 180,
+        maxOutputTokens: 260,
         temperature: 0.25,
         jsonMode: true,
         promptBudget: 'standard'
