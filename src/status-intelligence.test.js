@@ -28,6 +28,8 @@ test('recognises group Status wrapper messages and extracts their caption', () =
   assert.equal(record.kind, 'group');
   assert.equal(record.text, 'Group update');
   assert.equal(record.mediaType, 'image');
+  assert.equal(record.messageKey.id, 'group-status-1');
+  assert.equal(record.messageKey.remoteJid, 'group@g.us');
   assert.equal(Date.parse(record.expiresAt) - Date.parse(record.createdAt), STATUS_RETENTION_MS);
 });
 
