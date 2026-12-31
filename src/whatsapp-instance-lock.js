@@ -1,6 +1,18 @@
 const LOCK_CLASS_ID = 1397772873;
 const LOCK_OBJECT_ID = 1;
 
+export function resolveWhatsAppLockConnectionString(lockDatabaseUrl, fallbackDatabaseUrl) {
+  const connectionString = String(lockDatabaseUrl || fallbackDatabaseUrl || '').trim();
+  if (!connectionString) return '';
+  if (!/^postgres(?:ql)?:\/\//i.test(connectionString)) {
+    throw new TypeError('WHATSAPP_LOCK_DATABASE_URL must be a PostgreSQL connection string.');
+  }
+  if (/-pooler\./i.test(connectionString)) {
+    throw new Error('WHATSAPP_LOCK_DATABASE_URL must use a direct Neon connection, not the transaction pooler; session-level advisory locks require a persistent database session.');
+  }
+  return connectionString;
+}
+
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 /**
