@@ -55,7 +55,8 @@ export async function trackFeatureAwarenessUser(value, now = Date.now()) {
   await updateBotSettings((current) => {
     const users = Array.isArray(current.featureAwarenessUsers) ? current.featureAwarenessUsers : [];
     const existing = users.find((item) => normalizeJid(item?.jid) === jid);
-    const next = users.filter((item) => normalizeJid(item?.jid) !== jid);
+    const activeCutoff = now - 90 * 24 * 60 * 60 * 1000;
+    const next = users.filter((item) => normalizeJid(item?.jid) !== jid && Number(item?.lastSeenAt) >= activeCutoff);
     next.push({
       jid,
       lastSeenAt: now,
@@ -103,6 +104,7 @@ async function runAnnouncementCycle(sock, { now, activeWithinMs }) {
   // Generate one evidence-based announcement, then deliver that same verified
   // release message to each eligible user. Never generate per-user private content
   // for a broadcast or include one user's profile in another user's message.
+  const batch = eligible.slice(0, 25);
   const announcement = await generateFeatureAwarenessMessage({
     conversationId: 'release-announcement',
     mode: 'announcement',
@@ -110,8 +112,8 @@ async function runAnnouncementCycle(sock, { now, activeWithinMs }) {
   });
   if (!announcement) return { sent: 0, skipped: eligible.length };
   let sent = 0;
-  let skipped = users.length - eligible.length;
-  for (const user of eligible) {
+  let skipped = users.length - batch.length;
+  for (const user of batch) {
     const jid = normalizeJid(user?.jid);
     const latest = await getBotSettings();
     const current = (latest.featureAwarenessUsers || []).find((item) => normalizeJid(item?.jid) === jid);
