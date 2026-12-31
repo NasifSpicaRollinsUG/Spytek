@@ -94,6 +94,41 @@ test('encrypted Human Mirror records are authenticated and scope identifiers are
   assert.notEqual(hashHumanMirrorScope('private:chat-a', secret), hashHumanMirrorScope('private:chat-b', secret));
 });
 
+test('encrypted Abbie self-model records round-trip without losing self-model fields', () => {
+  const secret = 'test-encryption-secret';
+  const now = Date.now();
+  const model = mergeHumanMirrorSelfModelUpdate(createEmptyHumanMirrorSelfModel(), {
+    interests: [{
+      topic: 'robotics',
+      reason: 'independent exploration',
+      evidenceBasis: 'multiple reasoned discussions',
+      sourceType: 'reasoned',
+      confidence: 0.86
+    }],
+    reasoningStances: [{
+      topic: 'renewable energy',
+      stance: 'useful with storage constraints',
+      evidenceBasis: 'comparative evidence',
+      sourceType: 'researched',
+      confidence: 0.91
+    }],
+    growthNotes: ['Improved at comparing evidence'],
+    everydayState: {
+      description: 'feeling curious about a new technical idea',
+      evidenceBasis: 'ongoing independent exploration',
+      confidence: 0.9
+    }
+  }, now);
+  const encrypted = encryptHumanMirrorRecord(model, secret, Buffer.alloc(12, 9));
+  const restored = decryptHumanMirrorRecord(encrypted, secret);
+  assert.deepEqual(restored, normalizeHumanMirrorSelfModel(model));
+  assert.equal(restored.interests[0].topic, 'robotics');
+  assert.equal(restored.reasoningStances[0].topic, 'renewable energy');
+  assert.deepEqual(restored.growthNotes, ['Improved at comparing evidence']);
+  assert.equal(restored.everydayState.description, 'feeling curious about a new technical idea');
+  assert.deepEqual(restored, decryptHumanMirrorRecord(encryptHumanMirrorRecord(createEmptyHumanMirrorSelfModel(), secret), secret));
+});
+
 test('malformed structured envelopes never leak internal JSON as a WhatsApp reply', () => {
   const malformed = parseHumanMirrorResponse('{"reply":"Hello", "humanMirrorUpdate":');
   assert.equal(malformed.reply, '');
