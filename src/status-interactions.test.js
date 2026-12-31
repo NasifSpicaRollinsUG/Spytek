@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildQuotedStatusMessage, buildStatusAuthorScope, hasSupportedStatusContent, isValidStatusReaction, MAX_STATUS_MEDIA_BYTES, parseStatusInteractionDecision } from './status-interactions.js';
+import { buildQuotedStatusMessage, buildStatusAuthorScope, buildStatusPrompt, hasSupportedStatusContent, isValidStatusReaction, MAX_STATUS_MEDIA_BYTES, parseStatusInteractionDecision } from './status-interactions.js';
 
 test('accepts a single emoji reaction and rejects text or multiple emoji', () => {
   assert.equal(isValidStatusReaction('❤️'), true);
@@ -94,4 +94,19 @@ test('personal Status AI decision may include a reply and no author cooldown is 
     action: 'both', reaction: '❤️', reply: 'That looks lovely!'
   }), { kind: 'personal', hasContent: true });
   assert.deepEqual(decision, { action: 'both', reaction: '❤️', reply: 'That looks lovely!' });
+});
+
+
+test('personal Status prompt encourages genuine curiosity and a conversation-starting question', () => {
+  const prompt = buildStatusPrompt({ kind: 'personal', text: 'I finally started learning guitar!' }, false, 'Author likes music.');
+  assert.match(prompt, /genuinely curious about a new Status/);
+  assert.match(prompt, /one specific, open-ended question/);
+  assert.match(prompt, /do not manufacture curiosity about unseen media/);
+  assert.match(prompt, /no safe natural opening/);
+});
+
+test('group Status prompt remains reaction-only', () => {
+  const prompt = buildStatusPrompt({ kind: 'group', text: 'Hello group' }, false, '');
+  assert.match(prompt, /For a group Status, react only/);
+  assert.match(prompt, /For group Status, only an emoji reaction is permitted/);
 });
