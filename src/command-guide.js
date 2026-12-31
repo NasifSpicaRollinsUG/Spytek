@@ -90,6 +90,7 @@ Insults have two reminder occurrences before formal warnings. Actual deletion/re
 !start private / !stop private — private chats only.
 !start <group name> / !stop <group name> — set one group.
 !features — feature overview.
+!autostatus on|off|status|preview|now|history — automatic WhatsApp Status publishing, current audience sync and publishing history.
 !ai status — show AI route.
 !ai auto — Groq first, Gemini backup (optional OpenRouter last).
 !ai groq / !ai gemini — select provider.

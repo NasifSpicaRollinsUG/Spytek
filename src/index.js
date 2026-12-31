@@ -15,7 +15,7 @@ import { createOutgoingMessageCache } from './outgoing-message-cache.js';
 import { getMineArchiveContext } from './mine-archive-context.js';
 import { registerDeviceGateway, closeDeviceGateway, recordSpiTechEvent } from './device-gateway.js';
 import { closePersonalVaultPool } from './personal-vault.js';
-import { processAutonomyCycle } from './autonomy-engine.js';
+import { processAutonomyCycle, ensureStatusPublisherActivation } from './autonomy-engine.js';
 import { createIncomingMessageArchiveRecord, createOutgoingMessageArchiveRecord, queueCloudMemoryMessage, flushCloudMemoryArchive, closeCloudMemoryPool } from './cloud-memory.js';
 import { closeResearchKnowledgePool } from './research.js';
 
@@ -32,7 +32,7 @@ import { processDueSuspensions } from './moderation.js';
 import { processGroupIntelligenceSchedules } from './group-intelligence.js';
 import { isWhatsAppStatusMessage, purgeExpiredStatusUpdates, saveStatusUpdate, updateStatusMute } from './status-intelligence.js';
 import { processStatusInteraction } from './status-interactions.js';
-import { createStatusAudienceTracker } from './status-audience.js';
+import { createStatusAudienceTracker, resolveCurrentStatusAudience } from './status-audience.js';
 
 const makeWASocket =
   typeof baileys.default === 'function'
@@ -68,7 +68,7 @@ const isValidPairingPhoneNumber = /^[0-9]{7,15}$/.test(phoneNumber);
 // Never enable verbose protocol logging: Signal session objects can contain cryptographic state.
 const logger = pino({ level: 'warn' });
 const outgoingMessageCache = createOutgoingMessageCache({ ttlMs: 24 * 60 * 60 * 1000, maxEntries: 1000 });
-const statusAudienceTracker = createStatusAudienceTracker({ resolveAudience: baileys.resolveStatusAudience });
+const statusAudienceTracker = createStatusAudienceTracker({ resolveAudience: resolveCurrentStatusAudience });
 
 // Prefer the exact private-chat JID observed from the verified owner. This
 // keeps scheduled owner notifications on the same LID/PN addressing mode.
@@ -79,6 +79,16 @@ function getOwnerChatJid(socket, ownerNumber) {
     return remembered;
   }
   return `${ownerNumber}@s.whatsapp.net`;
+}
+
+function getStatusOwnerJids(socket) {
+  const ownerNumber = String(process.env.OWNER_PHONE_NUMBER || '').replace(/[^0-9]/g, '');
+  return [...new Set([
+    socket?.user?.id,
+    socket?.user?.lid,
+    socket?.user?.phoneNumber,
+    ownerNumber && `${ownerNumber}@s.whatsapp.net`
+  ].filter((jid) => typeof jid === 'string' && jid.trim()))];
 }
 app.use(express.json({ limit: '16kb' }));
 app.use((req, res, next) => {
@@ -226,7 +236,7 @@ const autonomyTimer = setInterval(async () => {
   if (!sock || !isConnected || autonomyRunning || shuttingDown) return;
   autonomyRunning = true;
   try {
-    const result = await processAutonomyCycle(sock);
+    const result = await processAutonomyCycle(sock, Date.now(), sock.spiTechStatusPublisher || {});
     if (result.groupActions || result.statusPublished) {
       console.info('Spytek autonomy: completed ' + result.groupActions + ' group action(s); status published=' + result.statusPublished + '.');
     }
@@ -437,6 +447,9 @@ async function startWhatsApp() {
       ? `Selected WhatsApp Web protocol version: ${version.join('.')} (source: ${source})`
       : `Selected installed Baileys bundled WhatsApp Web version (source: ${source}).`);
     if (shuttingDown) return;
+    // Keep the cached key-store handle so app-state snapshot refreshes can
+    // invalidate both the five-minute cache and the durable database version.
+    const authKeyStore = makeCacheableSignalKeyStore(state.keys, logger);
     const currentSock = makeWASocket({
       ...(version ? { version } : {}),
       logger,
@@ -444,7 +457,7 @@ async function startWhatsApp() {
         creds: state.creds,
         // Cache Signal keys in-process to avoid a PostgreSQL round-trip for every
         // encrypt/decrypt operation; writes still persist through the DB-backed store.
-        keys: makeCacheableSignalKeyStore(state.keys, logger)
+        keys: authKeyStore
       },
       browser: ['Ubuntu', 'Chrome', '20.0.04'],
       printQRInTerminal: false,
@@ -538,42 +551,111 @@ async function startWhatsApp() {
 
     sock = currentSock;
 
-    // WhatsApp Status audience data is captured from the linked account's own
-    // synced settings and contact events. It is never reconstructed from groups.
+    // Load the last WhatsApp Status privacy snapshot. Baileys emits updates but
+    // does not retain this setting for the application across process restarts.
     statusAudienceTracker.reset();
+    const savedBotSettings = await getBotSettings();
+    if (savedBotSettings.statusAudiencePrivacy) {
+      statusAudienceTracker.recordPrivacy(savedBotSettings.statusAudiencePrivacy);
+    }
+    let statusPrivacyPersistence = Promise.resolve();
+
+    let statusAudienceSyncPromise = null;
+    const refreshStatusAudience = async () => {
+      if (statusAudienceSyncPromise) return statusAudienceSyncPromise;
+      statusAudienceSyncPromise = (async () => {
+        if (sock !== currentSock || !isConnected) throw new Error('WhatsApp is not connected.');
+        if (typeof currentSock.resyncAppState !== 'function' || typeof authKeyStore?.set !== 'function') {
+          throw new Error('Baileys app-state resynchronisation is unavailable.');
+        }
+
+        statusAudienceTracker.beginPrivacyRefresh();
+        statusAudienceTracker.beginFullContactSync();
+        try {
+          // critical_unblock_low is Baileys' saved-address-book collection.
+          // regular_high contains status_privacy (verified against Baileys 7.3.1).
+          // Null both stored versions through the cache wrapper to force fresh
+          // server snapshots; this does not touch credentials or Signal sessions.
+          const collections = ['critical_unblock_low', 'regular_high'];
+          const versionsToReset = Object.fromEntries(collections.map((name) => [name, null]));
+          await authKeyStore.set({ 'app-state-sync-version': versionsToReset });
+          await currentSock.resyncAppState(collections, false);
+          await statusPrivacyPersistence;
+
+          // Baileys 7.3.1 resolves resyncAppState even when an individual
+          // collection quietly gives up. A successfully fetched snapshot is
+          // persisted as an app-state version, so verify both versions after
+          // the resync instead of treating a resolved Promise as proof.
+          const syncedVersions = await authKeyStore.get('app-state-sync-version', collections);
+          if (!syncedVersions?.critical_unblock_low || !syncedVersions?.regular_high) {
+            throw new Error('WhatsApp did not complete both the saved-contact and Status-privacy app-state snapshots.');
+          }
+
+          const synced = statusAudienceTracker.getDiagnostics();
+          if (!synced.statusPrivacySynced) {
+            throw new Error('WhatsApp did not supply the current Status privacy setting in the fresh snapshot.');
+          }
+          if (!statusAudienceTracker.completeFullContactSync()) {
+            throw new Error('The complete WhatsApp contact snapshot could not be verified.');
+          }
+          const ready = statusAudienceTracker.getDiagnostics();
+          console.info('WhatsApp Status audience snapshot refreshed:', {
+            statusPrivacySynced: ready.statusPrivacySynced,
+            contactsComplete: ready.contactsComplete,
+            contactCount: ready.contactCount,
+            mappingCount: ready.mappingCount
+          });
+          return ready;
+        } catch (error) {
+          statusAudienceTracker.abortFullContactSync('baileys_app_state_resync_failed');
+          throw error;
+        }
+      })();
+      try {
+        return await statusAudienceSyncPromise;
+      } finally {
+        statusAudienceSyncPromise = null;
+      }
+    };
+
+    currentSock.spiTechStatusPublisher = {
+      tracker: statusAudienceTracker,
+      refreshAudience: refreshStatusAudience,
+      getOwnerJids: () => getStatusOwnerJids(currentSock)
+    };
+
+    // statusPrivacy is the authoritative WhatsApp setting. Persist the latest
+    // event so reconnects can apply deltas, while refreshing contacts from a
+    // full snapshot before each publication to account for additions/removals.
     currentSock.ev.on('settings.update', (event) => {
       if (sock !== currentSock || event?.setting !== 'statusPrivacy') return;
       const accepted = statusAudienceTracker.recordPrivacy(event.value);
+      if (accepted) {
+        const privacySnapshot = statusAudienceTracker.getStoredPrivacy();
+        statusPrivacyPersistence = updateBotSettings((settings) => ({ ...settings, statusAudiencePrivacy: privacySnapshot }))
+          .catch((error) => {
+            console.warn('Could not persist the latest Status privacy setting:', error.message);
+          });
+      }
       const diagnostics = statusAudienceTracker.getDiagnostics();
       console.info('Status privacy snapshot received:', {
         accepted,
-        contactsComplete: diagnostics.contactsComplete,
-        contactCount: diagnostics.contactCount
+        privacyMode: diagnostics.privacyMode,
+        customListCount: diagnostics.customListCount
       });
     });
     currentSock.ev.on('contacts.upsert', (items) => {
-      if (sock !== currentSock) return;
-      statusAudienceTracker.recordContacts(items);
-      statusAudienceTracker.invalidate('contacts_changed_since_sync');
+      if (sock === currentSock) statusAudienceTracker.recordContacts(items);
     });
     currentSock.ev.on('contacts.update', (items) => {
-      if (sock !== currentSock) return;
-      statusAudienceTracker.recordContacts(items);
-      statusAudienceTracker.invalidate('contacts_changed_since_sync');
-    });
-    currentSock.ev.on('messaging-history.set', ({ contacts = [], lidPnMappings = [] } = {}) => {
-      if (sock !== currentSock) return;
-      if (Array.isArray(contacts)) statusAudienceTracker.recordContacts(contacts);
-      if (Array.isArray(lidPnMappings)) {
-        for (const mapping of lidPnMappings) statusAudienceTracker.recordMapping(mapping);
-      }
-      statusAudienceTracker.invalidate('history_contact_snapshot_changed');
+      if (sock === currentSock) statusAudienceTracker.recordContactUpdates(items);
     });
     currentSock.ev.on('lid-mapping.update', (mapping) => {
-      if (sock !== currentSock) return;
-      if (statusAudienceTracker.recordMapping(mapping)) {
-        statusAudienceTracker.invalidate('lid_mapping_changed_since_sync');
-      }
+      if (sock === currentSock) statusAudienceTracker.recordMapping(mapping);
+    });
+    currentSock.ev.on('messaging-history.set', ({ lidPnMappings = [] } = {}) => {
+      if (sock !== currentSock || !Array.isArray(lidPnMappings)) return;
+      for (const mapping of lidPnMappings) statusAudienceTracker.recordMapping(mapping);
     });
     currentSock.ev.on('contacts.lid-change', () => {
       if (sock === currentSock) statusAudienceTracker.invalidate('contact_lid_mapping_changed');
@@ -629,6 +711,9 @@ async function startWhatsApp() {
         reconnectAttempts = 0;
         isConnected = true;
         console.log('Spytek WhatsApp connection: OPEN');
+        void ensureStatusPublisherActivation()
+          .then((result) => console.info('Status publisher owner approval:', result.enabled ? (result.migrated ? 'activated from the owner request' : 'already enabled') : 'currently disabled by owner setting'))
+          .catch((error) => recordRuntimeError('Status publisher activation', error));
         void currentSock.sendPresenceUpdate('available').catch((error) => console.warn('WhatsApp online presence update failed:', error.message));
         void recordSpiTechEvent({ eventType: 'connection_changed', scope: 'system', outcome: 'connected', component: 'whatsapp' });
         // Private release alerts were retired; feature details remain on-demand via !updates.

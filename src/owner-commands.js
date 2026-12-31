@@ -11,6 +11,7 @@ import { addVaultRecord, listVaultRecords, removeVaultRecord, createVaultAccessK
 import { getAbbieCharacterProfile, setAbbieCharacterProfileField, resetAbbieCharacterProfile, formatAbbieCharacterProfile } from './abbie-profile-store.js';
 import { getCommandGuide } from './command-guide.js';
 import { saveOwnerTeachingLesson, listOwnerTeachingLessons, getOwnerTeachingLesson, removeOwnerTeachingLesson, clearOwnerTeachingLessons } from './owner-teaching.js';
+import { getAutonomyStatus, updateAutonomyControls, publishStatusNow, previewStatusPost } from './autonomy-engine.js';
 
 
 const digits = (value) => { let number = String(value || '').replace(/\D/g, ''); if (number.startsWith('2560')) number = '256' + number.slice(4); else if (number.startsWith('0') && number.length === 10) number = '256' + number.slice(1); return number; };
@@ -626,6 +627,63 @@ export async function handleOwnerCommand(sock, chat, commandText, prefix = '!') 
   }));
   if (!action) return true;
 
+  if (action === 'autostatus') {
+    const mode = (args[0] || 'status').toLowerCase();
+    if (mode === 'on' || mode === 'off') {
+      await updateAutonomyControls({
+        statusAutoPublish: mode === 'on',
+        ...(mode === 'on' ? { statusPublisherAuthorized: true } : {})
+      });
+      await send(sock, chat, mode === 'on'
+        ? 'Automatic Status publishing is enabled. I will refresh your current WhatsApp Status audience before every post and never exceed two posts per Kampala day.'
+        : 'Automatic Status publishing is paused. Your WhatsApp privacy settings are unchanged.');
+      return true;
+    }
+    if (mode === 'status' || mode === 'settings') {
+      const status = await getAutonomyStatus();
+      const audience = sock.spiTechStatusPublisher?.tracker?.getDiagnostics?.() || {};
+      await send(sock, chat,
+        'Automatic Status publishing: ' + (status.statusAutoPublish && status.statusPublisherAuthorized ? 'ON' : 'OFF')
+        + '\nToday: ' + status.statusPostsToday + '/' + status.maxStatusPostsPerDay
+        + '\nLast published: ' + (status.lastStatusAt || 'not yet')
+        + '\nWhatsApp privacy snapshot: ' + (audience.statusPrivacySynced ? 'available' : 'awaiting sync')
+        + '\nComplete contact snapshot: ' + (audience.contactsComplete ? 'available' : 'refresh required')
+        + (audience.contactCount ? '\nSaved contacts synced: ' + audience.contactCount : '')
+        + (audience.reason ? '\nSync note: ' + audience.reason : '')
+      );
+      return true;
+    }
+    if (mode === 'preview') {
+      const preview = await previewStatusPost();
+      await send(sock, chat, preview
+        ? 'Status preview (not published):\n\n' + preview
+        : 'Abbie chose not to publish a Status right now. No post was sent.');
+      return true;
+    }
+    if (mode === 'now') {
+      const published = await publishStatusNow(sock, sock.spiTechStatusPublisher || {});
+      const status = await getAutonomyStatus();
+      const lastStatusEvent = status.audit.find((entry) => entry.scope === 'status') || null;
+      await send(sock, chat, published
+        ? 'Status published successfully to the audience resolved from your current WhatsApp privacy setting.'
+        : 'No Status was published. ' + (lastStatusEvent?.outcome || 'The publisher skipped this attempt') + '. Check !autostatus status for the current sync state.');
+      return true;
+    }
+    if (mode === 'history') {
+      const status = await getAutonomyStatus();
+      const entries = status.audit.filter((entry) => entry.scope === 'status').slice(0, 8);
+      await send(sock, chat, entries.length
+        ? 'Recent Status publishing activity:\n' + entries.map((entry) => {
+            const at = entry.at ? new Date(entry.at).toLocaleString('en-GB', { timeZone: 'Africa/Kampala' }) : 'time unavailable';
+            return '• ' + at + ' — ' + entry.outcome;
+          }).join('\n')
+        : 'No Status publishing attempts have been recorded yet.');
+      return true;
+    }
+    await send(sock, chat, 'Status publishing controls (owner only):\n!autostatus on|off|status|settings|preview|now|history');
+    return true;
+  }
+
   if (action === 'signature') {
     const mode = (args[0] || 'status').toLowerCase();
     const settings = await getBotSettings();
@@ -698,6 +756,7 @@ ${prefix}features — feature overview
 
 2) AI AND REPLIES
 ${prefix}ai status | auto | groq | gemini — choose AI routing
+${prefix}autostatus on|off|status|preview|now|history — automatic WhatsApp Status publishing
 ${prefix}signature status | on | off — response-engine signatures
 
 3) GROUPS

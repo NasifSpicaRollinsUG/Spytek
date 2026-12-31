@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeAutonomySettings,
+  getKampalaDateKey,
+  getStatusPostsToday,
+  canPublishStatusToday,
+  recordStatusPostForDay,
+  MAX_STATUS_POSTS_PER_DAY
+} from './autonomy-engine.js';
+
+test('Status publishing requires the recorded owner approval and enable flag', () => {
+  assert.equal(normalizeAutonomySettings({
+    statusAutoPublish: true,
+    statusPublisherAuthorized: false
+  }).statusAutoPublish, false);
+  assert.equal(normalizeAutonomySettings({
+    statusAutoPublish: true,
+    statusPublisherAuthorized: true,
+    statusAudienceReady: false
+  }).statusAutoPublish, true);
+});
+
+test('daily Status key follows the Kampala calendar rather than UTC', () => {
+  const utcDate = new Date('2026-12-31T21:30:00.000Z');
+  assert.equal(getKampalaDateKey(utcDate), '2027-01-01');
+});
+
+test('daily Status limit is a ceiling of two, not a posting target', () => {
+  const now = new Date('2026-12-31T21:30:00.000Z');
+  const settings = { statusPostsByDate: { '2027-01-01': 1 } };
+  assert.equal(MAX_STATUS_POSTS_PER_DAY, 2);
+  assert.equal(getStatusPostsToday(settings, now), 1);
+  assert.equal(canPublishStatusToday(settings, now), true);
+
+  const second = recordStatusPostForDay(settings, now);
+  assert.equal(getStatusPostsToday(second, now), 2);
+  assert.equal(canPublishStatusToday(second, now), false);
+  assert.equal(recordStatusPostForDay(second, now), null);
+});
+
+test('new Kampala day starts a fresh count and malformed keys are discarded', () => {
+  const now = new Date('2027-01-01T00:30:00+03:00');
+  const next = recordStatusPostForDay({
+    statusPostsByDate: {
+      '2026-12-31': 2,
+      'not-a-date': 99
+    }
+  }, now);
+  assert.equal(getKampalaDateKey(now), '2027-01-01');
+  assert.equal(getStatusPostsToday(next, now), 1);
+  assert.equal(Object.hasOwn(next.statusPostsByDate, 'not-a-date'), false);
+});
