@@ -9,12 +9,12 @@
 const normalizeJid = (value) => String(value || '')
   .trim()
   .toLowerCase()
-  .replace(/:\\d+(?=@)/, '');
+  .replace(/:[0-9]+(?=@)/, '');
 
 const isUserJid = (value) => {
   const jid = normalizeJid(value);
-  return /^\\d+(?::\\d+)?@s\\.whatsapp\\.net$/.test(jid)
-    || /^[\\w.-]+@lid$/.test(jid);
+  return /^[0-9]+(?::[0-9]+)?@s\.whatsapp\.net$/.test(jid)
+    || /^[a-z0-9_.-]+@lid$/i.test(jid);
 };
 
 const cloneJson = (value) => JSON.parse(JSON.stringify(value));
