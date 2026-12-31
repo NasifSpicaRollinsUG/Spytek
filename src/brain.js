@@ -880,7 +880,7 @@ export async function generateMineProactiveMessage({ conversationId, displayName
     const decision = JSON.parse(String(raw).trim());
     if (decision.send !== true || typeof decision.message !== 'string') return null;
     const message = decision.message.trim();
-    if (!message || message.length > 500 || /\\[[^\\]]+\\]|<[^>]+>/.test(message)) return null;
+    if (!message || message.length > 500) return null;
     return message;
   } catch {
     return null;
