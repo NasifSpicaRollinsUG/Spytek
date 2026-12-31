@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { normalizeFeatureAnnouncement } from './brain.js';
 import assert from 'node:assert/strict';
 import {
   FEATURE_AWARENESS_RELEASE_ID,
