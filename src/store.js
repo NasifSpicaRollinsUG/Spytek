@@ -66,7 +66,8 @@ async function getPersistentStore() {
         direction text NOT NULL CHECK (direction IN ('incoming', 'outgoing')),
         message_id text NOT NULL,
         message_at timestamptz NOT NULL,
-        ciphertext bytea NOT NULL,
+        ciphertext bytea,
+        payload jsonb,
         nonce bytea,
         auth_tag bytea,
         size_bytes bigint NOT NULL DEFAULT 0,
@@ -75,7 +76,8 @@ async function getPersistentStore() {
         created_at timestamptz NOT NULL DEFAULT now(),
         UNIQUE (conversation_id, message_id, direction)
       )`);
-      // Mine archive payloads are stored as plaintext JSON; nonce/auth_tag remain nullable for schema compatibility.
+      // New Mine archive payloads use JSON. Legacy encrypted bytes remain untouched in their original columns.
+      await storePool.query('ALTER TABLE public.spi_tech_mine_archive ADD COLUMN IF NOT EXISTS payload jsonb');
       await storePool.query('ALTER TABLE public.spi_tech_mine_archive ALTER COLUMN nonce DROP NOT NULL, ALTER COLUMN auth_tag DROP NOT NULL');
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_archive_conversation_time_idx ON public.spi_tech_mine_archive (conversation_id, message_at DESC)');
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_archive_persona_time_idx ON public.spi_tech_mine_archive (persona, message_at DESC)');
