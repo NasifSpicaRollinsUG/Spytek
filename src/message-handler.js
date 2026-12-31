@@ -671,8 +671,12 @@ async function handleMessageInternal(sock, message) {
         return;
       }
 
-      const minePersonalizationCommand = privateText.match(/^!personalization(?:\s+(show|clear|confirm|cancel))?\s*$/i);
-      const minePersonalizationAction = (minePersonalizationCommand?.[1] || 'show').toLowerCase();
+      const minePersonalizationCommand = /^(?:!personalization(?:\s+(show|clear|confirm|cancel))?|(?:show|view) my personalization|what do you remember about me\??|(?:forget|clear|delete) my personalization|confirm personalization clear|cancel personalization clear)$/i.test(privateText.trim());
+      const minePersonalizationText = privateText.trim().toLowerCase();
+      const minePersonalizationAction = /^(?:!personalization\s+)?(?:clear|forget|delete)|^(?:forget|clear|delete) my personalization$/.test(minePersonalizationText)
+        ? 'clear'
+        : /confirm/.test(minePersonalizationText) ? 'confirm'
+          : /cancel/.test(minePersonalizationText) ? 'cancel' : 'show';
       const minePersonalizationScope = deriveHumanMirrorScopeKey({ conversationId: getMineConversationKey(replyJid), scope: 'private', persona: 'mine' });
       if (minePersonalizationCommand && minePersonalizationAction === 'show') {
         const state = await getHumanMirrorState(minePersonalizationScope).catch(() => null);
@@ -683,7 +687,7 @@ async function handleMessageInternal(sock, message) {
       }
       if (minePersonalizationCommand && minePersonalizationAction === 'clear') {
         personalizationResetConfirmations.request(replyJid, remoteJid);
-        await sock.sendMessage(replyJid, { text: 'This clears the saved preferences, pairing notes, and personalization for this Mine conversation. Mine’s identity and approved relationship background stay unchanged. Reply !personalization confirm within 2 minutes, or !personalization cancel.' });
+        await sock.sendMessage(replyJid, { text: 'This clears the saved preferences, pairing notes, and personalization for this Mine conversation. Mine’s identity and approved relationship background stay unchanged. Reply confirm personalization clear within 2 minutes, or cancel personalization clear.' });
         return;
       }
       if (minePersonalizationCommand && minePersonalizationAction === 'confirm' && personalizationResetConfirmations.confirm(replyJid, remoteJid)) {
@@ -1162,8 +1166,12 @@ async function handleMessageInternal(sock, message) {
       }
     }
 
-    const personalizationCommand = privateText.match(/^!personalization(?:\s+(show|clear|confirm|cancel))?\s*$/i);
-    const personalizationAction = (personalizationCommand?.[1] || 'show').toLowerCase();
+    const personalizationCommand = /^(?:personalization|(?:show|view) my personalization|what do you remember about me\??|(?:forget|clear|delete) my personalization|confirm personalization clear|cancel personalization clear)$/i.test(privateText.trim());
+    const personalizationText = privateText.trim().toLowerCase();
+    const personalizationAction = /^(?:forget|clear|delete) my personalization$/.test(personalizationText)
+      ? 'clear'
+      : /confirm/.test(personalizationText) ? 'confirm'
+        : /cancel/.test(personalizationText) ? 'cancel' : 'show';
     const personalizationScope = deriveHumanMirrorScopeKey({ conversationId: replyJid, scope: 'private', persona: 'abbie' });
     if (personalizationCommand && personalizationAction === 'show') {
       const state = await getHumanMirrorState(personalizationScope).catch(() => null);
