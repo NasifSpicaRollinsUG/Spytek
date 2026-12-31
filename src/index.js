@@ -10,7 +10,7 @@ import { reconnectDelay } from './reliability.js';
 import { resolveWhatsAppWebVersion, resetWhatsAppWebVersionCache } from './whatsapp-version.js';
 import { closeStore, getBotSettings, updateBotSettings, recordMineMonitoringEvent, getMineAppreciationHistory, archiveMineMessage } from './store.js';
 import { useSupabaseAuthState, clearSupabaseAuthState } from './supabase-auth.js';
-import { acquireWhatsAppInstanceLock } from './whatsapp-instance-lock.js';
+import { acquireWhatsAppInstanceLock, resolveWhatsAppLockConnectionString } from './whatsapp-instance-lock.js';
 import { createOutgoingMessageCache } from './outgoing-message-cache.js';
 import { getMineArchiveContext } from './mine-archive-context.js';
 import { registerDeviceGateway, closeDeviceGateway, recordSpiTechEvent } from './device-gateway.js';
@@ -390,13 +390,29 @@ async function startWhatsApp() {
         });
       }
 
+      // Session-level advisory locks require a persistent PostgreSQL session.
+      // Keep this one-connection pool separate from the app's transaction-pooled
+      // DATABASE_URL so PgBouncer cannot move the lock/unlock calls between sessions.
+      if (!globalThis.spiTechWhatsAppLockPool) {
+        const lockDatabaseUrl = resolveWhatsAppLockConnectionString(
+          process.env.WHATSAPP_LOCK_DATABASE_URL,
+          process.env.DATABASE_URL
+        );
+        globalThis.spiTechWhatsAppLockPool = new Pool({
+          connectionString: lockDatabaseUrl,
+          max: 1,
+          idleTimeoutMillis: 0,
+          connectionTimeoutMillis: 10000
+        });
+        console.info('WhatsApp session lock configured with a direct PostgreSQL connection.');
+      }
+
       // Render may briefly run old and new processes together during a
-      // zero-downtime deploy. Serialize access to the WhatsApp identity so
-      // only one Baileys socket can own this account at a time.
+      // zero-downtime deploy; only the direct-session lock holder opens Baileys.
       if (!releaseWhatsAppInstanceLock) {
         let waitNoticeLogged = false;
         releaseWhatsAppInstanceLock = await acquireWhatsAppInstanceLock(
-          globalThis.spiTechSupabasePool,
+          globalThis.spiTechWhatsAppLockPool,
           {
             shouldStop: () => shuttingDown,
             onWait: () => {
@@ -817,6 +833,11 @@ async function shutdown(signal) {
   }
   const closeServer = new Promise((resolve) => server.close(() => resolve()));
   const closeTasks = [closeServer, closeStore(), closeDeviceGateway(), closePersonalVaultPool(), closeCloudMemoryPool(), closeResearchKnowledgePool()];
+  if (globalThis.spiTechWhatsAppLockPool) {
+    const pool = globalThis.spiTechWhatsAppLockPool;
+    globalThis.spiTechWhatsAppLockPool = null;
+    closeTasks.push(pool.end());
+  }
   if (globalThis.spiTechSupabasePool) {
     const pool = globalThis.spiTechSupabasePool;
     globalThis.spiTechSupabasePool = null;
