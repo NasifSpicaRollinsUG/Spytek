@@ -118,6 +118,9 @@ try {
   assert.equal(storedSelfModel.rowCount, 1);
   assert.match(storedSelfModel.rows[0].state_payload, /systems design/);
   console.log('PostgreSQL persona self-model check passed: Mine self-model schema survives independent store reads.');
+  assert.equal(await storeA.clearHumanMirrorState(selfModelScope), true);
+  assert.equal(await storeB.getHumanMirrorState(selfModelScope), null);
+  console.log('PostgreSQL personalization deletion check passed: scoped self-model records can be cleared.');
 
 
   const archiveWrite = await storeA.archiveMineMessage({
