@@ -105,11 +105,6 @@ export function resolveCloudMemoryStorageConfig(env = process.env, requestedProv
   return null;
 }
 function config() { return resolveCloudMemoryStorageConfig(); }
-function decodePendingRecord(value) {
-  const bytes = Buffer.from(value);
-  if (bytes.subarray(0, 4).toString() === 'STM1') throw new Error('Legacy encrypted archive record is preserved but is not readable by this version.');
-  return JSON.parse(bytes.toString('utf8'));
-}
 export function isCloudMemoryConfigured() { return Boolean(config() && process.env.DATABASE_URL); }
 function db() {
   if (!process.env.DATABASE_URL) throw new Error('Cloud memory requires DATABASE_URL.');
@@ -119,7 +114,9 @@ function db() {
 async function ensure() {
   if (!ready) ready = (async () => {
     const p = db();
-    await p.query("CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_pending (id text PRIMARY KEY, scope text NOT NULL CHECK (scope IN ('group','private')), conversation_hash text NOT NULL, message_at timestamptz NOT NULL, ciphertext bytea NOT NULL, size_bytes bigint NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','claimed')), claimed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now())");
+    await p.query("CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_pending (id text PRIMARY KEY, scope text NOT NULL CHECK (scope IN ('group','private')), conversation_hash text NOT NULL, message_at timestamptz NOT NULL, ciphertext bytea, payload jsonb, size_bytes bigint NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','claimed')), claimed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now())");
+    await p.query('ALTER TABLE public.spi_tech_cloud_memory_pending ADD COLUMN IF NOT EXISTS payload jsonb');
+    await p.query('ALTER TABLE public.spi_tech_cloud_memory_pending ALTER COLUMN ciphertext DROP NOT NULL');
     await p.query('CREATE INDEX IF NOT EXISTS spi_tech_cloud_memory_pending_order_idx ON public.spi_tech_cloud_memory_pending (status, created_at)');
     await p.query("CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_objects (object_key text PRIMARY KEY, scope text NOT NULL, conversation_hash text NOT NULL, day_key date NOT NULL, message_count integer NOT NULL, min_message_at timestamptz NOT NULL, max_message_at timestamptz NOT NULL, compressed_bytes bigint NOT NULL, storage_provider text NOT NULL DEFAULT 'r2', created_at timestamptz NOT NULL DEFAULT now())");
     await p.query("ALTER TABLE public.spi_tech_cloud_memory_objects ADD COLUMN IF NOT EXISTS storage_provider text NOT NULL DEFAULT 'r2'");
@@ -218,7 +215,9 @@ let recallReady = null;
 async function ensureRecall(p) {
   if (!recallReady) {
     recallReady = (async () => {
-      await p.query("CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_recall (id text PRIMARY KEY, scope text NOT NULL CHECK (scope IN ('group','private')), conversation_hash text NOT NULL, message_at timestamptz NOT NULL, terms text[] NOT NULL DEFAULT '{}', ciphertext bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now())");
+      await p.query("CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_recall (id text PRIMARY KEY, scope text NOT NULL CHECK (scope IN ('group','private')), conversation_hash text NOT NULL, message_at timestamptz NOT NULL, terms text[] NOT NULL DEFAULT '{}', ciphertext bytea, payload jsonb, created_at timestamptz NOT NULL DEFAULT now())");
+      await p.query('ALTER TABLE public.spi_tech_cloud_memory_recall ADD COLUMN IF NOT EXISTS payload jsonb');
+      await p.query('ALTER TABLE public.spi_tech_cloud_memory_recall ALTER COLUMN ciphertext DROP NOT NULL');
       await p.query('CREATE INDEX IF NOT EXISTS spi_tech_cloud_memory_recall_conversation_idx ON public.spi_tech_cloud_memory_recall (conversation_hash, message_at DESC)');
       await p.query('CREATE INDEX IF NOT EXISTS spi_tech_cloud_memory_recall_terms_idx ON public.spi_tech_cloud_memory_recall USING GIN (terms)');
     })().catch((error) => { recallReady = null; throw error; });
@@ -249,8 +248,9 @@ export async function queueCloudMemoryMessage(record) {
     }
     return false;
   }
-  const payload = Buffer.from(JSON.stringify({ ...record, archiveId: id }));
-  await p.query('INSERT INTO public.spi_tech_cloud_memory_pending (id,scope,conversation_hash,message_at,ciphertext,size_bytes) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING', [id, record.scope, conversationHash, record.timestamp, payload, payload.length]);
+  const payload = { ...record, archiveId: id };
+  const payloadBytes = Buffer.from(JSON.stringify(payload));
+  await p.query('INSERT INTO public.spi_tech_cloud_memory_pending (id,scope,conversation_hash,message_at,payload,size_bytes) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (id) DO NOTHING', [id, record.scope, conversationHash, record.timestamp, JSON.stringify(payload), payloadBytes.length]);
   // A small PostgreSQL recall index serves recent context quickly.
   // The private object-storage bucket holds the permanent archive.
   if (record.scope === 'private') {
@@ -258,8 +258,8 @@ export async function queueCloudMemoryMessage(record) {
       await ensureRecall(p);
       const recallTerms = createCloudMemoryRecallTerms(record.text);
       await p.query(
-        'INSERT INTO public.spi_tech_cloud_memory_recall (id,scope,conversation_hash,message_at,terms,ciphertext) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING',
-        [id, record.scope, conversationHash, record.timestamp, recallTerms, payload]
+        'INSERT INTO public.spi_tech_cloud_memory_recall (id,scope,conversation_hash,message_at,terms,payload) VALUES ($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT (id) DO NOTHING',
+        [id, record.scope, conversationHash, record.timestamp, recallTerms, JSON.stringify(payload)]
       );
     } catch (error) {
       console.warn('Fast-recall indexing failed; permanent cloud archiving continues:', error.message);
@@ -269,7 +269,7 @@ export async function queueCloudMemoryMessage(record) {
 }
 const dayKey = (value) => new Date(value).toISOString().slice(0, 10);
 async function uploadBatch(rows, c) {
-  const records = rows.map((row) => decodePendingRecord(row.ciphertext));
+  const records = rows.map((row) => row.payload).filter(Boolean);
   const compressed = gzipSync(Buffer.from(records.map((item) => JSON.stringify(item)).join('\n') + '\n'));
   const batchId = hash(rows.map((row) => row.id).sort().join('\n')).slice(0, 32);
   const first = rows[0];
@@ -303,7 +303,7 @@ export async function flushCloudMemoryArchive({ limit = 200 } = {}) {
   // are failing. A restart after correcting credentials clears this circuit. 
   if (c.provider === 'tigris' && Date.now() < tigrisPausedUntil) return 0;
   const p = await ensure();
-  const claim = await p.query("WITH selected AS (SELECT id FROM public.spi_tech_cloud_memory_pending WHERE status='pending' OR (status='claimed' AND claimed_at < now() - interval '10 minutes') ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED) UPDATE public.spi_tech_cloud_memory_pending q SET status='claimed',claimed_at=now() FROM selected WHERE q.id=selected.id RETURNING q.id,q.scope,q.conversation_hash,q.message_at,q.ciphertext", [Math.max(1, Math.min(1000, Number(limit) || 200))]);
+  const claim = await p.query("WITH selected AS (SELECT id FROM public.spi_tech_cloud_memory_pending WHERE payload IS NOT NULL AND (status='pending' OR (status='claimed' AND claimed_at < now() - interval '10 minutes')) ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED) UPDATE public.spi_tech_cloud_memory_pending q SET status='claimed',claimed_at=now() FROM selected WHERE q.id=selected.id RETURNING q.id,q.scope,q.conversation_hash,q.message_at,q.payload", [Math.max(1, Math.min(1000, Number(limit) || 200))]);
   const groups = new Map();
   for (const row of claim.rows) {
     const k = row.scope + '|' + row.conversation_hash + '|' + dayKey(row.message_at);
@@ -445,12 +445,12 @@ export async function searchCloudMemoryMessages({
   // Include records that are queued for upload as well as objects
   // already in remote storage, so newly received messages remain recallable.
   const pending = await p.query(
-    'SELECT ciphertext FROM public.spi_tech_cloud_memory_pending WHERE conversation_hash=$1 AND message_at >= $2 AND message_at < $3 ORDER BY message_at ' + (order === 'oldest' ? 'ASC' : 'DESC') + ' LIMIT $4',
+    'SELECT payload FROM public.spi_tech_cloud_memory_pending WHERE payload IS NOT NULL AND conversation_hash=$1 AND message_at >= $2 AND message_at < $3 ORDER BY message_at ' + (order === 'oldest' ? 'ASC' : 'DESC') + ' LIMIT $4',
     [conversationHash, start.toISOString(), end.toISOString(), budget === 'contextual' ? 250 : 5000]
   );
   for (const row of pending.rows) {
     try {
-      const record = decodePendingRecord(row.ciphertext);
+      const record = row.payload;
       if (direction && record.direction !== direction) continue;
       if (senderId && record.senderId !== senderId) continue;
       const searchable = [record.text, record.senderName, record.senderId, record.messageType].join(' ').toLowerCase();
@@ -499,13 +499,13 @@ export async function getFastCloudMemoryContext({ conversationId, query = '', li
   const terms = createCloudMemoryRecallTerms(query, null)
     .slice(0, 12);
   const rows = await p.query(
-    "SELECT ciphertext, message_at, (terms && $2::text[]) AS matched FROM public.spi_tech_cloud_memory_recall WHERE conversation_hash=$1 AND scope='private' AND message_at >= now() - interval '30 days' AND (terms && $2::text[] OR message_at >= now() - interval '24 hours') ORDER BY (terms && $2::text[]) DESC, message_at DESC LIMIT $3",
+    "SELECT payload, message_at, (terms && $2::text[]) AS matched FROM public.spi_tech_cloud_memory_recall WHERE payload IS NOT NULL AND conversation_hash=$1 AND scope='private' AND message_at >= now() - interval '30 days' AND (terms && $2::text[] OR message_at >= now() - interval '24 hours') ORDER BY (terms && $2::text[]) DESC, message_at DESC LIMIT $3",
     [conversationHash, terms, Math.max(1, Math.min(12, Number(limit) || 8))]
   );
   const records = [];
   for (const row of rows.rows) {
     try {
-      const record = decodePendingRecord(row.ciphertext);
+      const record = row.payload;
       if (record.scope !== 'private' || String(record.conversationId || '').toLowerCase() !== conversationId.toLowerCase()) continue;
       records.push(record);
     } catch (error) {
