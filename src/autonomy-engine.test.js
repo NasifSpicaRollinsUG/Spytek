@@ -51,3 +51,16 @@ test('new Kampala day starts a fresh count and malformed keys are discarded', ()
   assert.equal(getStatusPostsToday(next, now), 1);
   assert.equal(Object.hasOwn(next.statusPostsByDate, 'not-a-date'), false);
 });
+
+import { getStatusCalendarContext } from './status-calendar.js';
+
+test('calendar context includes Uganda and international observances on their Kampala dates', () => {
+  assert.deepEqual(getStatusCalendarContext('2027-01-01').observances.map((item) => item.name), ["New Year's Day"]);
+  assert.deepEqual(getStatusCalendarContext('2027-10-09').observances.map((item) => item.name), ['Uganda Independence Day']);
+  assert.deepEqual(getStatusCalendarContext('2027-03-08').observances.map((item) => item.name), ["International Women's Day"]);
+});
+
+test('calendar context is empty on ordinary dates and rejects malformed dates', () => {
+  assert.deepEqual(getStatusCalendarContext('2027-02-14').observances, []);
+  assert.throws(() => getStatusCalendarContext('not-a-date'), /valid YYYY-MM-DD/);
+});
