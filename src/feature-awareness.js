@@ -1,4 +1,4 @@
-import { getBotSettings, updateBotSettings } from './store.js';
+import { updateBotSettings } from './store.js';
 import { generateFeatureAwarenessMessage } from './brain.js';
 import packageJson from '../package.json' with { type: 'json' };
 
