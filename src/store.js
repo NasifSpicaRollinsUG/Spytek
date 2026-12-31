@@ -83,6 +83,7 @@ async function getPersistentStore() {
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_archive_persona_time_idx ON public.spi_tech_mine_archive (persona, message_at DESC)');
       await storePool.query('CREATE TABLE IF NOT EXISTS public.spi_tech_human_mirror_state (scope_hash text PRIMARY KEY, encrypted_state jsonb, updated_at timestamptz NOT NULL DEFAULT now())');
       await storePool.query('ALTER TABLE public.spi_tech_human_mirror_state ADD COLUMN IF NOT EXISTS state_payload jsonb');
+      await storePool.query('ALTER TABLE public.spi_tech_human_mirror_state ALTER COLUMN encrypted_state DROP NOT NULL');
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_human_mirror_state_updated_idx ON public.spi_tech_human_mirror_state (updated_at DESC)');
     })().catch((error) => {
         // Do not permanently cache a rejected initialization promise. A later
