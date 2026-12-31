@@ -4,7 +4,11 @@ import {
   DEFAULT_AUTONOMY_SETTINGS,
   normalizeAutonomySettings,
   parseAutonomyDecision,
-  MAX_STATUS_POSTS_PER_DAY
+  MAX_STATUS_POSTS_PER_DAY,
+  getKampalaDateKey,
+  getStatusPostsToday,
+  canPublishStatusToday,
+  recordStatusPostForDay
 } from '../src/autonomy-engine.js';
 
 test('autonomy keeps Status publishing disabled until explicit approval and audience readiness', () => {
@@ -46,7 +50,28 @@ test('planner accepts only known action types and bounded content', () => {
   assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', prompt: 'short' })), null);
 });
 
-test('legacy status enablement cannot bypass owner approval and audience readiness', () => {\n  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true }).statusAutoPublish, false);\n  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true }).statusAutoPublish, false);\n  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true, statusAudienceReady: true }).statusAutoPublish, true);\n});\n\ntest('planner accepts fenced JSON and rejects arrays or unsupported actions', () => {
+test('legacy status enablement cannot bypass owner approval and audience readiness', () => {\n  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true }).statusAutoPublish, false);\n  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true }).statusAutoPublish, false);\n  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true, statusAudienceReady: true }).statusAutoPublish, true);\n});\n\ntest('Status quota is a maximum of two per Kampala calendar day, not a 24-hour target', () => {
+  const first = new Date('2026-12-31T02:00:00.000Z');
+  const second = new Date('2026-12-31T14:00:00.000Z');
+  assert.equal(getKampalaDateKey(first), '2026-12-31');
+  let state = normalizeAutonomySettings();
+  assert.equal(canPublishStatusToday(state, first), true);
+  state = recordStatusPostForDay(state, first);
+  assert.equal(getStatusPostsToday(state, second), 1);
+  assert.equal(canPublishStatusToday(state, second), true);
+  state = recordStatusPostForDay(state, second);
+  assert.equal(getStatusPostsToday(state, second), 2);
+  assert.equal(canPublishStatusToday(state, second), false);
+  assert.equal(recordStatusPostForDay(state, second), null);
+});
+
+test('Status format remains a model decision between text, image or skip', () => {
+  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_text', text: 'A considered thought worth sharing today.' })).action, 'status_text');
+  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', prompt: 'A creative abstract visual about curiosity' })).action, 'status_image');
+  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'none' })).action, 'none');
+});
+
+test('planner accepts fenced JSON and rejects arrays or unsupported actions', () => {
   const result = parseAutonomyDecision('```json\n{"action":"none"}\n```');
   assert.deepEqual(result, { action: 'none', text: '', prompt: '' });
   assert.equal(parseAutonomyDecision('[]'), null);
