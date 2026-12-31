@@ -32,6 +32,7 @@ import { findOwnerPrivateChatJid, processOwnerGreeting, recordOwnerActivity } fr
 import { processDueSuspensions } from './moderation.js';
 import { processGroupIntelligenceSchedules } from './group-intelligence.js';
 import { isWhatsAppStatusMessage, purgeExpiredStatusUpdates, saveStatusUpdate, updateStatusMute } from './status-intelligence.js';
+import { processStatusInteraction } from './status-interactions.js';
 
 const makeWASocket =
   typeof baileys.default === 'function'
@@ -57,8 +58,8 @@ if (!useMultiFileAuthState || !fetchLatestWaWebVersion) {
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const APP_VERSION = '0.1.39';
-const RELEASE_REVISION = 'REV-021-WHATSAPP-STATUS-INTELLIGENCE';
+const APP_VERSION = '0.1.40';
+const RELEASE_REVISION = 'REV-022-AUTOMATIC-STATUS-INTERACTIONS';
 
 const phoneNumber = (process.env.WHATSAPP_PHONE_NUMBER || '').replace(/\D/g, '');
 const isValidPairingPhoneNumber = /^[0-9]{7,15}$/.test(phoneNumber);
@@ -481,8 +482,12 @@ async function startWhatsApp() {
           ? (recipient.endsWith('@g.us') ? 'group' : 'private')
           : 'system';
         void recordSpiTechEvent({ eventType: 'message_sent', scope, outcome: 'sent', component: 'whatsapp' });
-        void queueCloudMemoryMessage(createOutgoingMessageArchiveRecord({ recipient, payload: args[1] || {}, sent, ownJid: currentSock.user?.id || '' }))
-          .catch((archiveError) => console.warn('Outgoing cloud archive queue failed:', archiveError.message));
+        const isStatusReaction = Boolean(args[1]?.react && (args[1].react.key?.remoteJid === 'status@broadcast' || args[2]?.groupStatus === true));
+        const isStatusBroadcast = recipient === 'status@broadcast';
+        if (!isStatusReaction && !isStatusBroadcast) {
+          void queueCloudMemoryMessage(createOutgoingMessageArchiveRecord({ recipient, payload: args[1] || {}, sent, ownJid: currentSock.user?.id || '' }))
+            .catch((archiveError) => console.warn('Outgoing cloud archive queue failed:', archiveError.message));
+        }
 
         // Archive only messages addressed to Mine's configured contact or
         // emitted inside the isolated owner test-mode async context.
@@ -680,8 +685,11 @@ async function startWhatsApp() {
       const incoming = messages.filter((message) => !message.key?.fromMe);
       const statusUpdates = incoming.filter(isWhatsAppStatusMessage);
       for (const status of statusUpdates) {
-        void saveStatusUpdate(status).catch((error) => {
-          console.warn('WhatsApp Status capture failed:', error.message);
+        void saveStatusUpdate(status).then((saved) => {
+          if (saved) return processStatusInteraction(currentSock, status);
+          return null;
+        }).catch((error) => {
+          console.warn('WhatsApp Status capture/interaction failed:', error.message);
         });
       }
 

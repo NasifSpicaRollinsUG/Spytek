@@ -979,6 +979,15 @@ async function handleMessageInternal(sock, message) {
         botLid: jidKind(sock.user?.lid)
       }));
       const ownerCommandText = privateText.startsWith(prefix) ? privateText.slice(prefix.length).trim() : conversationalOwnerRequest.command;
+      const statusInteractionsCommand = ownerCommandText.match(/^statuses\s+interactions\s+(on|off)$/i);
+      if (statusInteractionsCommand) {
+        const enabled = statusInteractionsCommand[1].toLowerCase() === 'on';
+        await updateBotSettings((settings) => ({ ...settings, statusInteractionsEnabled: enabled }));
+        await sock.sendMessage(replyJid, { text: enabled
+          ? 'Automatic Status reactions and eligible private replies are enabled.'
+          : 'Automatic Status reactions and private replies are paused. Status capture remains available.' });
+        return;
+      }
       const statusCommand = ownerCommandText.match(/^statuses(?:\s+(clear|help))?$/i);
       if (statusCommand) {
         if (statusCommand[1]?.toLowerCase() === 'clear') {
