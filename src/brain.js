@@ -942,7 +942,7 @@ export async function generateFeatureAwarenessMessage({ conversationId = '', mod
     temperature: 0.35,
     promptBudget: 'conversation'
   });
-  const answer = String(raw || '').trim().replace(/^[\\"“]|[\\"”]$/g, '').replace(/\\s*\\r?\\n\\s*/g, ' ').trim();
+  const answer = String(raw || '').trim().replace(/^["“]|["”]$/g, '').replace(/\s*\r?\n\s*/g, ' ').trim();
   if (!answer) {
     if (taskMode === 'announcement') console.warn('Feature-awareness announcement generation returned no usable text.');
     return null;
