@@ -71,7 +71,6 @@ import { MINE_FIRST_GREETING, getMineConversationKey, getMineTestConversationKey
 import { parseMineNameChange, extractMinePreference, mergeMinePreferenceProfile, formatMinePreferenceContext, normalizeMinePreferences, parseMineEmojiPreference, normalizeMineReply } from './mine-personalization.js';
 import { startMinePairing, advanceMinePairing, getMinePairingPrompt, formatMinePairingStorage } from './mine-pairing.js';
 import { isMineContact, activateMineOnInbound, optInMine, optOutMine, enableMineTestMode, disableMineTestMode, isMineTestModeActive } from './mine-experience.js';
-import { classifyMineMood } from './mine-appreciation.js';
 import { classifyGroupConversationControl, selectGroupSleepController, isConfiguredGroupOwner, withGroupConversationSilence } from './group-conversation-policy.js';
 import { runWithMineArchiveContext } from './mine-archive-context.js';
 import { sendReplyByMode, withReplyMode, resolveReplyMode, withComposingPresence, withResearchProgress } from './reply.js';
@@ -819,19 +818,6 @@ async function handleMessageInternal(sock, message) {
       const mineExperience = mineSettings.mineExperience || {};
       const mineDisplayName = String(mineExperience.displayName || '').trim();
       const mineChatPreferences = formatMinePreferenceContext(mineExperience);
-
-      const detectedMood = classifyMineMood(mineText);
-      if (detectedMood) {
-        const moodUpdatedAt = new Date().toISOString();
-        await updateBotSettings((current) => ({
-          ...current,
-          mineExperience: {
-            ...(current.mineExperience || {}),
-            mood: detectedMood,
-            moodUpdatedAt
-          }
-        }));
-      }
 
       try {
         const answer = await withComposingPresence(sock, replyJid, () => thinkPrivate(getMineConversationKey(replyJid), mineText, {
@@ -1584,6 +1570,36 @@ async function handleMessageInternal(sock, message) {
     const command = (rawCommand || '').toLowerCase();
     const target = mentionedJids[0] || (command === 'unban' ? phoneNumberToJid(args[0]) : null);
 
+    if (command === 'personalization') {
+      const action = (args[0] || 'show').toLowerCase();
+      const scopeKey = deriveHumanMirrorScopeKey({ conversationId: remoteJid, participantId: senderIdentity || sender, scope: 'group' });
+      if (!scopeKey) return sock.sendMessage(remoteJid, { text: 'I could not identify your personal profile in this group.' });
+      if (action === 'show') {
+        const state = await getHumanMirrorState(scopeKey).catch(() => null);
+        try {
+          await sock.sendMessage(sender, { text: 'Your private personalization profile for this group:\n\n' + formatHumanMirrorUserProfile(state) });
+          return sock.sendMessage(remoteJid, { text: 'I sent your group-specific personalization profile privately. Other group members cannot see it.' });
+        } catch (error) {
+          console.warn('Group personalization private delivery failed:', error.message);
+          return sock.sendMessage(remoteJid, { text: 'I could not send you a private message. Please open my private chat first, then try !personalization show here again.' });
+        }
+      }
+      if (action === 'clear') {
+        personalizationResetConfirmations.request(senderIdentity || sender, remoteJid);
+        return sock.sendMessage(remoteJid, { text: 'This will clear only your personalization in this group. Confirm with !personalization confirm within 2 minutes, or use !personalization cancel.' });
+      }
+      if (action === 'confirm') {
+        if (!personalizationResetConfirmations.confirm(senderIdentity || sender, remoteJid)) return sock.sendMessage(remoteJid, { text: 'There is no pending group-personalization clear for you. Start with !personalization clear.' });
+        await clearHumanMirrorState(scopeKey).catch((error) => console.warn('Group participant personalization clear failed:', error.message));
+        return sock.sendMessage(remoteJid, { text: 'Your personalization for this group has been cleared. Other members’ profiles and Abbie’s identity are unchanged.' });
+      }
+      if (action === 'cancel') {
+        personalizationResetConfirmations.cancel(senderIdentity || sender, remoteJid);
+        return sock.sendMessage(remoteJid, { text: 'Your group-personalization clear was cancelled.' });
+      }
+      return sock.sendMessage(remoteJid, { text: 'Use !personalization show, !personalization clear, !personalization confirm, or !personalization cancel.' });
+    }
+
     if (command === 'about') {
       return sock.sendMessage(remoteJid, { text: GROUP_ABOUT_ANSWER });
     }
@@ -1594,6 +1610,7 @@ async function handleMessageInternal(sock, message) {
           `Commands:\n` +
           `${prefix}help\n` +
           `${prefix}about (what I do here)\n` +
+          `${prefix}personalization show|clear|confirm|cancel (your private profile for this group)\n` +
           `${prefix}wake (any member can wake Spi_tech for the whole group)\n` +
           `${prefix}sleep (top active non-admin participant only)\n` +
           `${prefix}ask your question\n` +

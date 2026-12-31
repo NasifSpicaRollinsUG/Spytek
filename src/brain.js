@@ -40,7 +40,7 @@ positions, and growth; never copy her preferences, beliefs, identity, or private
 relationship details into it.
 
 Example:
-{"reply":"natural reply","humanMirrorUpdate":{"emotionalCue":"curious","emotionalIntensity":1,"relationshipEvent":{"type":"positive","intensity":1},"communicationStyle":["warm"],"observations":[{"category":"preference","value":"prefers concise replies","evidence":"explicit","confidence":0.98}],"hypotheses":[{"category":"interest","value":"may enjoy practical examples","evidenceBasis":"several follow-up requests","confidence":0.62}],"goals":[{"value":"learn a new skill","status":"active","evidence":"explicit","confidence":0.95}],"situationalContext":[{"topic":"current project","detail":"building a website","evidence":"explicit","confidence":0.95}],"openThreads":[]},"selfModelUpdate":{"interests":[{"topic":"systems design","reason":"independent exploration","evidenceBasis":"reasoned analysis","sourceType":"reasoned","confidence":0.82}],"reasoningStances":[],"growthNotes":[]}}
+{"reply":"natural reply","humanMirrorUpdate":{"emotionalCue":"curious","emotionalIntensity":1,"relationshipEvent":{"type":"positive","intensity":1,"evidenceBasis":"brief description of the directly observed interaction","confidence":0.9},"communicationStyle":["warm"],"observations":[{"category":"preference","value":"prefers concise replies","evidence":"explicit","confidence":0.98}],"hypotheses":[{"category":"interest","value":"may enjoy practical examples","evidenceBasis":"several follow-up requests","confidence":0.62}],"goals":[{"value":"learn a new skill","status":"active","evidence":"explicit","confidence":0.95}],"situationalContext":[{"topic":"current project","detail":"building a website","evidence":"explicit","confidence":0.95}],"openThreads":[]},"selfModelUpdate":{"interests":[{"topic":"systems design","reason":"independent exploration","evidenceBasis":"reasoned analysis","sourceType":"reasoned","confidence":0.82}],"reasoningStances":[],"growthNotes":[]}}
 
 Use strong evidence for durable preferences, boundaries, communication patterns,
 and goals: explicit statements, repeated patterns, or direct corrections;
@@ -93,7 +93,7 @@ When a durable update is justified, use this shape:
 {"reply":"the natural WhatsApp reply","humanMirrorUpdate":{"emotionalCue":"curious","emotionalIntensity":1,"relationshipEvent":{"type":"positive","intensity":1},"communicationStyle":["concise"],"observations":[{"category":"preference","value":"short non-sensitive paraphrase","evidence":"explicit","confidence":0.95,"supersedes":"optional exact older value"}],"hypotheses":[{"category":"interest","value":"tentative pattern","evidenceBasis":"brief evidence basis","confidence":0.62}],"goals":[{"value":"explicit goal","status":"active","evidence":"explicit","confidence":0.95}],"situationalContext":[{"topic":"current project","detail":"temporary context","evidence":"explicit","confidence":0.95}],"openThreads":[],"resolvedThreads":[],"reasoningStances":[]},"selfModelUpdate":{"interests":[{"topic":"generic topic","reason":"why this became an interest","evidenceBasis":"reasoned or researched basis","sourceType":"reasoned","confidence":0.8}],"reasoningStances":[],"growthNotes":[]}}
 
 Use exactly one emotionalCue from: neutral, positive, playful, curious, frustrated, sad, concerned, urgent, uncertain, angry, irritated, hurt, affectionate, loving, sleepy, tired, bored, excited, embarrassed, shy, lonely, jealous, calm, disappointed, hopeful. emotionalIntensity is 0–3. Update the cue when the conversation meaningfully changes the character's current mood; use null only when no meaningful state change occurred.
-relationshipEvent is null or one event object with type positive, affection, romance, conflict, repair, boundary, shared_experience, or milestone and intensity 1–3. Emit it only when the interaction meaningfully changes the relationship; do not reward every ordinary message. Do not assume romance from ordinary friendliness; allow affection or romantic attachment to develop when the conversation clearly establishes it mutually.
+relationshipEvent is null or one event object with type positive, affection, romance, conflict, repair, boundary, shared_experience, or milestone, intensity 1–3, a concise evidenceBasis, and confidence at least 0.8. Emit it only when the interaction meaningfully changes the relationship; do not reward every ordinary message. Do not assume romance from ordinary friendliness; allow affection or romantic attachment to develop when the conversation clearly establishes it mutually.
 Each communicationStyle item must be one of: concise, detailed, playful, formal, direct, reflective, technical, warm.
 Each observation category must be one of: preference, interest, communication, boundary, correction, shared_topic, goal, constraint. Evidence must be explicit, repeated, or corrected. Confidence must be at least 0.75. Inferred patterns belong only in hypotheses with category, value, evidenceBasis, and confidence from 0.35 to below 0.75; they are tentative, expire automatically, and must never be presented as facts. Ongoing goals require explicit/repeated/corrected evidence and a status of active, paused, or completed. Situational context must be explicit, non-sensitive, and temporary.
 Reasoning stances require topic, current stance, evidenceBasis, sourceType (reasoned, researched, or verified), and confidence of at least 0.70. Include revisedFrom only when changing an earlier position.
@@ -847,6 +847,44 @@ export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens
     if (answer) return returnMetadata ? { text: answer.slice(0, 12000), engine: 'openrouter' } : answer.slice(0, 12000);
   }
   return null;
+}
+
+/**
+ * Generate an optional Mine proactive message through her private reasoning path.
+ * This does not create a synthetic incoming turn, update memory, or touch Abbie.
+ */
+export async function generateMineProactiveMessage({ conversationId, displayName, preferences = [], emojiPreference = 'off' } = {}) {
+  const scopeKey = deriveHumanMirrorScopeKey({ conversationId, scope: 'private', persona: 'mine' });
+  if (!scopeKey) return null;
+  const mirror = await getHumanMirrorState(scopeKey).catch((error) => {
+    console.warn('Mine proactive personalization lookup unavailable:', error.message);
+    return null;
+  });
+  const systemPrompt = minePrivateInstructions({
+    displayName,
+    preferences: Array.isArray(preferences) ? preferences : [],
+    emojiPreference
+  }) + '\n\n' + PERSONALIZATION_CORE_INSTRUCTIONS + '\n\n' + formatHumanMirrorContext(mirror || createEmptyHumanMirrorState()) +
+    '\n\nPROACTIVE MESSAGE DECISION:\n' +
+    'This is an optional outbound turn, not a reply to a new message. Decide independently whether a message is genuinely useful and welcome from the available evidence. Do not infer feelings from silence or elapsed time. Do not send merely because a schedule window opened. Never create urgency, guilt, jealousy, obligation, or pressure to reply. Do not pretend to have a body, current physical state, or real-world activity. Do not invent events, promises, memories, or current feelings for Spica. If no specific, appropriate reason is supported, choose send=false. Keep any message natural and brief. Return JSON only: {"send":true,"message":"..."} or {"send":false,"message":""}. Do not include analysis or private profile details in the outgoing message.';
+  const raw = await generateAIText({
+    systemPrompt,
+    userPrompt: 'Consider whether a brief optional message is appropriate now. Use only the supplied private context. If the evidence does not justify a message, decline to send.',
+    maxOutputTokens: 180,
+    temperature: 0.75,
+    jsonMode: true,
+    promptBudget: 'conversation'
+  });
+  if (!raw) return null;
+  try {
+    const decision = JSON.parse(String(raw).trim());
+    if (decision.send !== true || typeof decision.message !== 'string') return null;
+    const message = decision.message.trim();
+    if (!message || message.length > 500) return null;
+    return message;
+  } catch {
+    return null;
+  }
 }
 
 export async function summarizeNewsWithAI(prompt) {

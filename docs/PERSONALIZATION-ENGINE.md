@@ -15,7 +15,7 @@ Each Human Mirror conversation record can contain:
 - Goals: active, paused, or completed; only explicit/repeated/corrected evidence is accepted.
 - Situational context: explicitly grounded temporary context that expires after 30 days.
 - Emotional context: temporary and uncertain, with current cues expiring after 24 hours.
-- Open threads and relationship continuity: scoped to the individual conversation.
+- Open threads and evidence-backed relationship events: scoped to the individual conversation. Relationship events retain their evidence and confidence; the application does not assign numerical trust, affection, warmth, or intimacy scores.
 - Persona self-model: the AI's own independently reasoned generic interests, positions, and growth notes, stored separately from the user model.
 
 The normalizers in `src/human-mirror-state.js` validate evidence, confidence, allowed categories, sensitive content, contact details, and expiry. The formatter labels hypotheses as tentative and includes their evidence basis.
@@ -34,7 +34,7 @@ The normalizers in `src/human-mirror-state.js` validate evidence, confidence, al
 
 The model receives the current message, recent transcript, relevant authorised memory, the persona self-model, and any safe reusable lessons. It returns a structured update alongside its reply. The application validates and stores only accepted fields. A direct correction can supersede an earlier observation. A hypothesis remains tentative until the person confirms it or repeated evidence supports promotion to a durable observation.
 
-No response outcome, emotional reaction, interest, hunger, sleepiness, or conversational script is hard-coded. Deterministic validation, identity separation, privacy, safety, and permission checks remain code-enforced.
+Conversational responses and Mine's optional proactive messages are model-generated through the relevant persona's reasoning context; there are no fixed proactive message templates or keyword-based mood templates. Relationship events are retained only with an evidence basis and confidence, and do not mechanically change numerical intimacy scores. Deterministic scheduling, duplicate prevention, validation, identity separation, privacy, safety, and permission checks remain code-enforced.
 
 ## User controls
 
@@ -44,12 +44,12 @@ In a private chat, send:
 - `forget my personalization` — request a clear; confirm with `confirm personalization clear`.
 - `cancel personalization clear` — cancel the pending clear.
 
-Mine also accepts `!personalization show|clear|confirm|cancel`.
+Mine also accepts `!personalization show|clear|confirm|cancel`. In a group, a member can use `!personalization show` to receive their profile privately, or `!personalization clear` followed by `!personalization confirm` to clear only their own profile in that group.
 
 A confirmed clear removes that conversation's Human Mirror record. For Mine it also clears her saved chat preferences and pairing notes, while preserving Mine's identity and the approved relationship background. The general `reset` confirmation also clears the current Abbie private-conversation personalization. These controls do not clear a persona's independent self-model or shared generic learning.
 
 ## Known boundaries
 
-Personalization is only as accurate as the available conversation, memory retrieval, and model-generated structured update. A prompt cannot guarantee that every hidden reasoning step is literally executed. The application therefore validates stored data and tests the observable behaviour, while the model remains responsible for contextual interpretation.
+Personalization is only as accurate as the available conversation, memory retrieval, and model-generated structured update. Model-supplied evidence descriptions are still model assertions, not cryptographic references to source messages; important memories should be independently checked against the available conversation before relying on them. A prompt cannot guarantee that every hidden reasoning step is literally executed. The application therefore validates stored data and tests the observable behaviour, while the model remains responsible for contextual interpretation.
 
 Do not claim a detail is remembered unless it is present in the current context or successfully retrieved. Do not infer sensitive traits. Ask a focused clarification when an uncertain assumption would materially affect the answer.

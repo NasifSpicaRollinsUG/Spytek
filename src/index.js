@@ -8,7 +8,7 @@ import { Pool } from 'pg';
 import { registerDashboardRoutes } from './dashboard.js';
 import { reconnectDelay } from './reliability.js';
 import { resolveWhatsAppWebVersion, resetWhatsAppWebVersionCache } from './whatsapp-version.js';
-import { closeStore, getBotSettings, updateBotSettings, recordMineMonitoringEvent, getMineAppreciationHistory, archiveMineMessage, listMineArchiveMessages } from './store.js';
+import { closeStore, getBotSettings, updateBotSettings, recordMineMonitoringEvent, getMineAppreciationHistory, archiveMineMessage } from './store.js';
 import { useSupabaseAuthState, clearSupabaseAuthState } from './supabase-auth.js';
 import { acquireWhatsAppInstanceLock } from './whatsapp-instance-lock.js';
 import { createOutgoingMessageCache } from './outgoing-message-cache.js';
@@ -25,7 +25,8 @@ import {
   clearIdleTimers
 } from './message-handler.js';
 import { processProactiveCheckins } from './checkins.js';
-import { isMineAppreciationDue, sendMineAppreciationOnce, getMineMoodForNow, extractMinePersonalizationTopics } from './mine-appreciation.js';
+import { isMineAppreciationDue, sendMineAppreciationOnce } from './mine-appreciation.js';
+import { generateMineProactiveMessage } from './brain.js';
 import { findOwnerPrivateChatJid, processOwnerGreeting, recordOwnerActivity } from './owner-greetings.js';
 import { processDueSuspensions } from './moderation.js';
 import { processGroupIntelligenceSchedules } from './group-intelligence.js';
@@ -270,21 +271,16 @@ const mineAppreciationTimer = setInterval(async () => {
 
     const localHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Kampala', hour: '2-digit', hourCycle: 'h23' }).format(deliveryNow));
     const slot = localHour < 11 ? 'morning' : localHour < 16 ? 'after_lunch' : localHour < 22 ? 'night' : 'later_night';
-    // Only query the girlfriend persona. SG simulation has persona='test' and
-    // is never read by this personalization path.
-    let personalTouches = [];
-    try {
-      const girlfriendHistory = await listMineArchiveMessages({ persona: 'girlfriend', limit: 160 });
-      personalTouches = extractMinePersonalizationTopics(girlfriendHistory);
-    } catch (error) {
-      console.warn('Mine girlfriend-only personalization context unavailable:', error.message);
-    }
     const result = await sendMineAppreciationOnce(sock, current.jid, {
       getHistory: async () => latestHistory,
       now: deliveryNow,
       slot,
-      mood: getMineMoodForNow(current, deliveryNow),
-      personalTouches
+      generateMessage: () => generateMineProactiveMessage({
+        conversationId: 'mine:' + current.jid,
+        displayName: current.displayName,
+        preferences: current.chatPreferences || [],
+        emojiPreference: current.emojiPreference || 'off'
+      })
     });
     if (result.sent) console.info(`Mine sent a ${slot} caring note.`);
     else if (result.reason !== 'candidate_space_exhausted') console.info('Mine caring note was safely skipped:', result.reason);

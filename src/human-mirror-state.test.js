@@ -171,47 +171,29 @@ test('human-like moods are accepted and recent emotional history survives curren
   assert.deepEqual(afterExpiry.emotionalHistory.map((item) => item.cue), ['sleepy', 'angry']);
 });
 
-test('relationship dynamics evolve from meaningful events and remain isolated in the conversation state', () => {
+test('relationship history stores evidence without manufacturing numerical intimacy', () => {
   const start = createEmptyHumanMirrorState();
-  const warm = mergeHumanMirrorUpdate(start, {
-    relationshipEvent: { type: 'affection', intensity: 2 }
-  }, 1000);
-  assert.equal(warm.relationship.familiarity, 2);
-  assert.equal(warm.relationship.trust, 52);
-  assert.equal(warm.relationship.warmth, 58);
-  assert.equal(warm.relationship.affection, 8);
-  const conflict = mergeHumanMirrorUpdate(warm, {
-    relationshipEvent: { type: 'conflict', intensity: 1 }
-  }, 2000);
-  assert.equal(conflict.relationship.tension, 5);
-  const repaired = mergeHumanMirrorUpdate(conflict, {
-    relationshipEvent: { type: 'repair', intensity: 1 }
-  }, 3000);
-  assert.equal(repaired.relationship.tension, 0);
-  assert.equal(repaired.relationship.trust, 54);
-  assert.match(formatHumanMirrorContext(repaired), /RELATIONSHIP CONTINUITY/);
-  assert.deepEqual(repaired.relationship.events.map((item) => item.type), ['affection', 'conflict', 'repair']);
-  const romantic = mergeHumanMirrorUpdate(repaired, { relationshipEvent: { type: 'romance', intensity: 1 } }, 4000);
-  assert.equal(romantic.relationship.affection, repaired.relationship.affection + 6);
+  const ungrounded = mergeHumanMirrorUpdate(start, { relationshipEvent: { type: 'affection', intensity: 3 } }, 1000);
+  assert.equal(ungrounded.relationship.events.length, 0);
+  const warm = mergeHumanMirrorUpdate(start, { relationshipEvent: { type: 'affection', intensity: 2, evidenceBasis: 'clear mutual affectionate exchange in this conversation', confidence: 0.91 } }, 2000);
+  assert.equal(warm.relationship.events.length, 1);
+  assert.equal(warm.relationship.events[0].type, 'affection');
+  assert.equal(warm.relationship.events[0].confidence, 0.91);
+  assert.equal(warm.relationship.familiarity, undefined);
+  assert.equal(warm.relationship.trust, undefined);
+  const conflict = mergeHumanMirrorUpdate(warm, { relationshipEvent: { type: 'conflict', intensity: 1, evidenceBasis: 'explicit disagreement in this conversation', confidence: 0.88 } }, 3000);
+  assert.deepEqual(conflict.relationship.events.map((item) => item.type), ['affection', 'conflict']);
+  assert.match(formatHumanMirrorContext(conflict), /EVIDENCE-BACKED RELATIONSHIP HISTORY/);
+  assert.equal(formatHumanMirrorContext(conflict).includes('/100'), false);
 });
 
-
-test('ordinary repeated interaction gradually builds familiarity without manufacturing intimacy', () => {
+test('ordinary interactions do not manufacture familiarity, trust, or intimacy', () => {
   let state = createEmptyHumanMirrorState();
-  for (let i = 0; i < 4; i++) state = mergeHumanMirrorUpdate(state, null, 1000 + i);
-  assert.equal(state.interactionCount, 4);
-  assert.equal(state.relationship.familiarity, 0);
-  state = mergeHumanMirrorUpdate(state, null, 1004);
-  assert.equal(state.interactionCount, 5);
-  assert.equal(state.relationship.familiarity, 1);
-  assert.equal(state.relationship.trust, 50);
-  assert.equal(state.relationship.warmth, 50);
-  assert.equal(state.relationship.affection, 0);
-  for (let i = 5; i < 10; i++) state = mergeHumanMirrorUpdate(state, null, 1000 + i);
-  assert.equal(state.interactionCount, 10);
-  assert.equal(state.relationship.familiarity, 2);
-  assert.equal(state.relationship.trust, 50);
-  assert.equal(state.relationship.affection, 0);
+  for (let i = 0; i < 20; i++) state = mergeHumanMirrorUpdate(state, null, 1000 + i);
+  assert.equal(state.interactionCount, 20);
+  assert.deepEqual(state.relationship.events, []);
+  assert.equal(state.relationship.familiarity, undefined);
+  assert.equal(state.relationship.affection, undefined);
 });
 
 test('Abbie everyday conversational state is reasoned, evidence-backed, temporary, and independent of Mine', () => {
