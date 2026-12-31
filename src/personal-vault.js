@@ -45,11 +45,11 @@ async function ensureSchema() {
       await db.query("CREATE TABLE IF NOT EXISTS public.spi_tech_private_vault_keys (id text PRIMARY KEY, vault text NOT NULL CHECK (vault IN ('nursery','secondary','primary')), contact_hash text NOT NULL, salt bytea NOT NULL, key_hash bytea NOT NULL, revoked_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (vault, contact_hash))");
       await db.query("CREATE TABLE IF NOT EXISTS public.spi_tech_private_vault_audit (id text PRIMARY KEY, vault text NOT NULL CHECK (vault IN ('nursery','secondary','primary')), actor_hash text NOT NULL, record_hash text NOT NULL, outcome text NOT NULL CHECK (outcome IN ('key_created','key_revoked','record_added','record_removed','access_granted','access_denied')), created_at timestamptz NOT NULL DEFAULT now())");
       await db.query('ALTER TABLE public.spi_tech_private_vault_records ADD COLUMN IF NOT EXISTS record_data jsonb');
-      await db.query('ALTER TABLE public.spi_tech_mine_personal_archive ADD COLUMN IF NOT EXISTS archive_data jsonb');
       await db.query('CREATE INDEX IF NOT EXISTS spi_tech_private_vault_records_vault_idx ON public.spi_tech_private_vault_records (vault)');
       await db.query('CREATE INDEX IF NOT EXISTS spi_tech_private_vault_keys_contact_idx ON public.spi_tech_private_vault_keys (contact_hash, vault)');
       await db.query('CREATE INDEX IF NOT EXISTS spi_tech_private_vault_audit_time_idx ON public.spi_tech_private_vault_audit (created_at DESC)');
       await db.query("CREATE TABLE IF NOT EXISTS public.spi_tech_mine_personal_archive (id text PRIMARY KEY, source_vault text NOT NULL CHECK (source_vault IN ('nursery','secondary','primary')), source_record_id text NOT NULL, ciphertext bytea, nonce bytea, auth_tag bytea, archive_data jsonb, copied_at timestamptz NOT NULL DEFAULT now(), UNIQUE (source_vault, source_record_id))");
+      await db.query('ALTER TABLE public.spi_tech_mine_personal_archive ADD COLUMN IF NOT EXISTS archive_data jsonb');
       await db.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_personal_archive_copied_idx ON public.spi_tech_mine_personal_archive (copied_at DESC)');
     })().catch((error) => {
       schemaReady = null;
@@ -230,7 +230,7 @@ async function findMinePersonalArchiveQuestion(question) {
   if (!normalized) return null;
   await ensureSchema();
   const result = await getPool().query(
-    'SELECT id, source_vault, source_record_id, ciphertext, nonce, auth_tag FROM public.spi_tech_mine_personal_archive ORDER BY copied_at DESC'
+    'SELECT id, source_vault, source_record_id, archive_data FROM public.spi_tech_mine_personal_archive ORDER BY copied_at DESC'
   );
   const paddedQuestion = ' ' + normalized + ' ';
   const matches = result.rows
