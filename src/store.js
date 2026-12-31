@@ -898,7 +898,7 @@ export async function updateHumanMirrorState(scopeKey, updater) {
     const previous = db.humanMirror.records[recordKey] ? normalizeHumanMirrorRecord(scopeKey, db.humanMirror.records[recordKey]) : null;
     const next = updater(previous);
     if (!next || typeof next !== 'object') return previous;
-    const payload = normalizeHumanMirrorState(next);
+    const payload = normalizeHumanMirrorRecord(scopeKey, next);
     db.humanMirror.records[recordKey] = payload;
     await writeStore(db);
     return next;
