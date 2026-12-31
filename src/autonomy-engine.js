@@ -3,6 +3,7 @@ import { getBotSettings, updateBotSettings, getGroup, isGroupEnabled } from './s
 import { getGroupActivityOverview } from './group-intelligence.js';
 import { requestCloudflareImage } from './image-generation.js';
 import { createVoiceNote } from './voice.js';
+import { getStatusCalendarContext } from './status-calendar.js';
 
 const CYCLE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const STATUS_RETRY_INTERVAL_MS = 15 * 60 * 1000;
@@ -116,7 +117,10 @@ async function recordAudit(entry, patch = {}) {
   });
 }
 
-async function generateDecision({ scope, groupName = '', summary = null }) {
+async function generateDecision({ scope, groupName = '', summary = null, now = Date.now() }) {
+  const calendarContext = scope === 'status'
+    ? getStatusCalendarContext(getKampalaDateKey(now))
+    : null;
   const systemPrompt = [
     'You are the autonomous activity planner for Spi_tech, an existing WhatsApp AI with an established personality.',
     'Preserve that personality: warm, witty when appropriate, concise, respectful and honest. You are only choosing a useful activity, not rewriting the persona.',
@@ -127,6 +131,7 @@ async function generateDecision({ scope, groupName = '', summary = null }) {
     'Prefer action=none unless a genuinely useful, timely and non-repetitive contribution is justified.',
     'For group messages, only create a low-pressure, inclusive conversation starter or a useful general group note. Do not pretend to know a specific event.',
     'For statuses, create an original natural blend of intelligence, creativity, humour and reflection, grounded in Abbie’s verified knowledge and personality. Do not claim to represent the owner personally.',
+    'When today has a supplied calendar observance, consider a timely and original Status that respectfully reflects its meaning. Never invent dates, historical facts or personal stories. Do not force a post: choose none if the occasion does not warrant one or the content would be repetitive.',
     scope === 'status'
       ? 'For this Status-only task, choose only status_text or none. No approved no-cost image provider is configured for automatic publishing, so do not select status_image or call a paid image service.'
       : 'For other scopes, choose the most useful format. Never force a rotation or choose an image merely for variety. Prefer none when neither format adds value.',
@@ -140,6 +145,7 @@ async function generateDecision({ scope, groupName = '', summary = null }) {
     scope,
     groupName,
     aggregateActivity: summary,
+    calendar: calendarContext,
     constraints: {
       groupMessagesAtMostOnePerGroupPer24Hours: true,
       statusMaximumPerKampalaCalendarDay: MAX_STATUS_POSTS_PER_DAY,
@@ -265,7 +271,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
 
     // Draft first, then refresh recipients immediately before publication. This
     // prevents time spent waiting for AI from making the audience snapshot stale.
-    const decision = await generateDecision({ scope: 'status' });
+    const decision = await generateDecision({ scope: 'status', now });
     if (!decision || decision.action === 'none') {
       await recordAudit(auditEntry('status_cycle', 'no_post_selected', { scope: 'status' }));
       return false;
@@ -381,8 +387,8 @@ export async function publishStatusNow(sock, publisherContext = {}, now = Date.n
   return runStatusAutonomy(sock, now, publisherContext);
 }
 
-export async function previewStatusPost() {
-  const decision = await generateDecision({ scope: 'status' });
+export async function previewStatusPost(now = Date.now()) {
+  const decision = await generateDecision({ scope: 'status', now });
   return decision?.action === 'status_text' ? decision.text : null;
 }
 
