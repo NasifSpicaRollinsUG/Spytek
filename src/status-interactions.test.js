@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidStatusReaction, parseStatusInteractionDecision } from './status-interactions.js';
+import { hasSupportedStatusContent, isValidStatusReaction, MAX_STATUS_MEDIA_BYTES, parseStatusInteractionDecision } from './status-interactions.js';
 
 test('accepts a single emoji reaction and rejects text or multiple emoji', () => {
   assert.equal(isValidStatusReaction('❤️'), true);
@@ -30,8 +30,8 @@ test('does not act on media without a supplied caption or text', () => {
   );
 });
 
-test('rejects malformed or unsupported model output safely', () => {
+test('a private reply alone cannot satisfy the mandatory reaction requirement', () => {\n  assert.deepEqual(parseStatusInteractionDecision('{"action":"reply","reply":"Hello"}'), { action: 'none' });\n});\n\ntest('rejects malformed or unsupported model output safely', () => {
   assert.deepEqual(parseStatusInteractionDecision('not json'), { action: 'none' });
-  assert.deepEqual(parseStatusInteractionDecision('{"action":"reply","reply":"Hello"}', { hasText: true }), { action: 'reply', reply: 'Hello' });
+  assert.deepEqual(parseStatusInteractionDecision('{"action":"reply","reply":"Hello"}', { hasContent: true }), { action: 'none' });
   assert.deepEqual(parseStatusInteractionDecision('{"action":"react","reaction":"not an emoji"}'), { action: 'none' });
 });
