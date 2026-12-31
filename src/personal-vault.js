@@ -122,7 +122,7 @@ export async function listVaultRecords(vault) {
   if (!isVaultName(vault)) throw new Error('Choose nursery, secondary, or primary.');
   await ensureSchema();
   const result = await getPool().query(
-    'SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1 ORDER BY created_at DESC',
+    'SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1 AND record_data IS NOT NULL ORDER BY created_at DESC',
     [vault]
   );
   return result.rows.map((row) => ({ id: row.id, label: readVaultRecord(vault, row).label }));
@@ -133,7 +133,7 @@ export async function copyVaultRecordsToMinePersonalArchive() {
   const db = getPool();
   let copied = 0, alreadyCopied = 0;
   for (const vault of VAULT_NAMES) {
-    const source = await db.query('SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1 ORDER BY created_at ASC', [vault]);
+    const source = await db.query('SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1 AND record_data IS NOT NULL ORDER BY created_at ASC', [vault]);
     for (const row of source.rows) {
       const record = readVaultRecord(vault, row);
       const archive = { label: record.label, aliases: record.aliases, value: record.value, sourceVault: vault, sourceRecordId: row.id, copiedAt: new Date().toISOString() };
@@ -145,7 +145,7 @@ export async function copyVaultRecordsToMinePersonalArchive() {
 }
 export async function listMinePersonalArchiveRecords() {
   await ensureSchema();
-  const result = await getPool().query('SELECT id, source_vault, source_record_id, archive_data, copied_at FROM public.spi_tech_mine_personal_archive ORDER BY copied_at DESC');
+  const result = await getPool().query('SELECT id, source_vault, source_record_id, archive_data, copied_at FROM public.spi_tech_mine_personal_archive WHERE archive_data IS NOT NULL ORDER BY copied_at DESC');
   return result.rows.map(row => ({ id: row.id, sourceVault: row.source_vault, label: readMinePersonalArchiveRecord(row).label, copiedAt: row.copied_at }));
 }
 export async function removeVaultRecord(vault, label, ownerAliases = []) {
@@ -153,7 +153,7 @@ export async function removeVaultRecord(vault, label, ownerAliases = []) {
   if (!isVaultName(vault)) throw new Error('Choose nursery, secondary, or primary.');
   await ensureSchema();
   const result = await getPool().query(
-    'SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1',
+    'SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1 AND record_data IS NOT NULL',
     [vault]
   );
   const target = result.rows.find((row) => normalizeText(readVaultRecord(vault, row).label) === normalizeText(label));
@@ -249,7 +249,7 @@ async function findQuestionRecord(question) {
   const matches = [];
   for (const vault of VAULT_NAMES) {
     const result = await getPool().query(
-      'SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1',
+      'SELECT id, record_data FROM public.spi_tech_private_vault_records WHERE vault = $1 AND record_data IS NOT NULL',
       [vault]
     );
     for (const row of result.rows) {
