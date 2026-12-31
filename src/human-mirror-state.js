@@ -306,7 +306,10 @@ export function mergeHumanMirrorUpdate(previous, update, now = Date.now()) {
 
 export function formatHumanMirrorContext(value) {
   const state = normalizeHumanMirrorState(value);
-  const observations = state.observations.map((item) => '- ' + item.category + ': ' + item.value).join('\n');
+  const observations = state.observations.map((item) => '- ' + item.category + ': ' + item.value + ' (confidence ' + item.confidence.toFixed(2) + '; evidence ' + item.evidence + ')').join('\n');
+  const hypotheses = state.hypotheses.map((item) => '- tentative ' + item.category + ': ' + item.value + ' (confidence ' + item.confidence.toFixed(2) + '; basis: ' + item.evidenceBasis + ')').join('\n');
+  const goals = state.goals.map((item) => '- ' + item.status + ' goal: ' + item.value).join('\n');
+  const situational = state.situationalContext.map((item) => '- ' + item.topic + ': ' + item.detail).join('\n');
   const stances = state.reasoningStances.map((item) => '- ' + item.topic + ': ' + item.stance + ' (confidence ' + item.confidence.toFixed(2) + '; basis: ' + item.evidenceBasis + ')').join('\n');
   const emotion = state.emotionalContext.cue === 'neutral' ? 'No strong current emotional cue.' : 'Current emotional state: ' + state.emotionalContext.cue + ' (intensity ' + state.emotionalContext.intensity + '/3). Let it influence the response naturally, while allowing the conversation to change it.';
   const emotionalHistory = state.emotionalHistory.slice(-8).map((item) => item.cue + ' (' + new Date(item.observedAt).toISOString() + ', ' + item.intensity + '/3)').join('; ');
