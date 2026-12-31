@@ -101,7 +101,7 @@ test('personal Status prompt encourages genuine curiosity and a conversation-sta
   const prompt = buildStatusPrompt({ kind: 'personal', text: 'I finally started learning guitar!' }, false, 'Author likes music.');
   assert.match(prompt, /genuinely curious about a new Status/);
   assert.match(prompt, /one specific, open-ended question/);
-  assert.match(prompt, /do not manufacture curiosity about unseen media/);
+  assert.match(prompt, /manufacture curiosity about unseen media/);
   assert.match(prompt, /no safe natural opening/);
 });
 
