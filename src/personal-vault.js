@@ -232,7 +232,7 @@ async function findMinePersonalArchiveQuestion(question) {
   if (!normalized) return null;
   await ensureSchema();
   const result = await getPool().query(
-    'SELECT id, source_vault, source_record_id, archive_data FROM public.spi_tech_mine_personal_archive ORDER BY copied_at DESC'
+    'SELECT id, source_vault, source_record_id, archive_data FROM public.spi_tech_mine_personal_archive WHERE archive_data IS NOT NULL ORDER BY copied_at DESC'
   );
   const paddedQuestion = ' ' + normalized + ' ';
   const matches = result.rows
