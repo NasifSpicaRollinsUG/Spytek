@@ -379,7 +379,15 @@ export function decryptHumanMirrorRecord(record, secret) {
     const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(record.nonce, 'base64'));
     decipher.setAuthTag(Buffer.from(record.authTag, 'base64'));
     const plaintext = Buffer.concat([decipher.update(Buffer.from(record.ciphertext, 'base64')), decipher.final()]).toString('utf8');
-    return normalizeHumanMirrorState(JSON.parse(plaintext));
+    const value = JSON.parse(plaintext);
+    // The same encrypted table stores per-person Human Mirror records and
+    // Abbie's separate global self-model. Preserve the matching schema on read.
+    const isSelfModel = value && typeof value === 'object' && (
+      Array.isArray(value.interests) ||
+      Array.isArray(value.growthNotes) ||
+      Object.hasOwn(value, 'everydayState')
+    );
+    return isSelfModel ? normalizeHumanMirrorSelfModel(value) : normalizeHumanMirrorState(value);
   } catch { return null; }
 }
 
