@@ -67,14 +67,34 @@ export async function useSupabaseAuthState(pool, folder = './auth_info') {
 
   const keys = {
     get: async (type, ids) => {
+      // Baileys may request hundreds of Signal/app-state keys in one batch.
+      // Reading each key with its own SELECT overwhelms the small Render
+      // Postgres pool, causing key-read timeouts and downstream app-state
+      // decryption failures. Fetch the whole batch in one round trip instead.
+      await authWriteQueue;
+      const requested = [...new Set(ids)];
+      const databaseIds = requested.map((id) => safeId(type + '-' + id + '.json'));
+      const result = databaseIds.length
+        ? await pool.query(
+          'SELECT id, value FROM public.whatsapp_auth WHERE id = ANY($1::text[])',
+          [databaseIds]
+        )
+        : { rows: [] };
+      const valuesByDatabaseId = new Map(
+        result.rows.map((row) => [row.id, row.value])
+      );
       const data = {};
-      await Promise.all(ids.map(async (id) => {
-        let value = await readData(type + '-' + id + '.json');
+      for (const id of requested) {
+        const databaseId = safeId(type + '-' + id + '.json');
+        const stored = valuesByDatabaseId.get(databaseId);
+        let value = stored == null
+          ? null
+          : JSON.parse(JSON.stringify(stored), BufferJSON.reviver);
         if (type === 'app-state-sync-key' && value) {
           value = proto.Message.AppStateSyncKeyData.create(value);
         }
         data[id] = value;
-      }));
+      }
       return data;
     },
     set: async (data) => {
