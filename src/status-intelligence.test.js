@@ -45,6 +45,9 @@ test('creates personal text Status records with a 24-hour expiry', () => {
   assert.equal(record.authorName, 'Contact');
   assert.equal(record.text, 'Good morning');
   assert.equal(record.mediaType, 'text');
+  assert.equal(record.quotedMessage.key.remoteJid, 'status@broadcast');
+  assert.equal(record.quotedMessage.key.participant, '123@s.whatsapp.net');
+  assert.equal(record.quotedMessage.message.conversation, 'Good morning');
 });
 
 test('ignores expired, future-dated, own and channel Status messages', () => {
@@ -63,4 +66,17 @@ test('formats a readable owner-facing list without downloading media', () => {
   assert.match(output, /Contact — Personal Status · video/);
   assert.match(output, /Trip/);
   assert.match(output, /Media files are not downloaded/);
+});
+
+test('preserves a bounded image Status message snapshot for native quoted replies without downloading media', () => {
+  const message = {
+    key: { remoteJid: 'status@broadcast', participant: '123@s.whatsapp.net', id: 'status-image-1' },
+    message: { imageMessage: { caption: 'Lake view', jpegThumbnail: Buffer.from([1, 2, 3]), mediaKey: Buffer.from([4, 5, 6]) } },
+    messageTimestamp: Math.floor(NOW / 1000)
+  };
+  const record = createStatusRecord(message, NOW);
+  assert.equal(record.quotedMessage.key.id, 'status-image-1');
+  assert.equal(record.quotedMessage.message.imageMessage.caption, 'Lake view');
+  assert.deepEqual(record.quotedMessage.message.imageMessage.jpegThumbnail, { type: 'Buffer', data: [1, 2, 3] });
+  assert.deepEqual(record.quotedMessage.message.imageMessage.mediaKey, { type: 'Buffer', data: [4, 5, 6] });
 });
