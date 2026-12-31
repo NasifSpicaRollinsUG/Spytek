@@ -8,7 +8,8 @@ import {
   endDirectGroupConversation,
   clearVolatileContext,
   privateInstructions,
-  buildOpenAICompatibleRequestBody
+  buildOpenAICompatibleRequestBody,
+  getAIProviderMode
 } from '../src/brain.js';
 
 test('a swipe-reply to the bot starts a direct conversation for that sender', () => {
@@ -119,4 +120,9 @@ test('JSON-mode provider requests always contain lowercase json in a message', (
   });
   assert.match(request.messages[0].content, /\bjson\b/);
   assert.deepEqual(request.response_format, { type: 'json_object' });
+});
+
+
+test('AI provider policy always uses Groq first and Gemini as automatic fallback', () => {
+  assert.equal(getAIProviderMode(), 'auto');
 });

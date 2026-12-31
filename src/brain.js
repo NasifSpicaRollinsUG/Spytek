@@ -106,6 +106,11 @@ const groupCooldowns = new Map();
 const providerCooldowns = new Map();
 const DEFAULT_PROVIDER_COOLDOWN_MS = 30000;
 
+// A single production-wide policy prevents legacy per-user settings from disabling failover.
+export function getAIProviderMode() {
+  return 'auto';
+}
+
 function isProviderCoolingDown(provider) {
   const key = String(provider || '').toLowerCase();
   const until = providerCooldowns.get(key) || 0;
@@ -772,8 +777,8 @@ async function requestOpenAICompatible({ provider, apiKey, model, endpoint, payl
 }
 
 export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens = 1000, temperature = 0.3, jsonMode = false, promptBudget = 'standard', returnMetadata = false }) {
-  const settings = await getBotSettings();
-  const mode = ['auto', 'groq', 'gemini'].includes(settings.aiMode) ? settings.aiMode : 'auto';
+  // Groq primary; Gemini automatic fallback. Ignore legacy persisted provider overrides.
+  const mode = getAIProviderMode();
   const payload = {
     systemInstruction: { parts: [{ text: String(systemPrompt || '').slice(0, 10000) }] },
     contents: [{ role: 'user', parts: [{ text: String(userPrompt || '').slice(0, 60000) }] }],
@@ -932,8 +937,7 @@ export async function generateFeatureAwarenessMessage({ conversationId = '', mod
 }
 
 export async function summarizeNewsWithAI(prompt) {
-  const settings = await getBotSettings();
-  const mode = ['auto', 'groq', 'gemini'].includes(settings.aiMode) ? settings.aiMode : 'auto';
+  const mode = getAIProviderMode();
   const payload = {
     systemInstruction: { parts: [{ text: 'You are a careful Uganda news editor. Summarise only the evidence provided. Never invent missing facts. Clearly distinguish verified reporting, claims and uncertainty. Use plain, accessible English.' }] },
     contents: [{ role: 'user', parts: [{ text: String(prompt || '').slice(0, 26000) }] }],
@@ -985,8 +989,8 @@ async function askAIProviders(groupId, style, profile, mood, proactive, customIn
     generationConfig: { maxOutputTokens: researchEvidence ? 450 : 260, temperature: researchEvidence ? 0.45 : 0.85 }
   };
 
-  const settings = settingsOverride || await getBotSettings();
-  const mode = ['auto', 'groq', 'gemini'].includes(settings.aiMode) ? settings.aiMode : 'auto';
+  // Keep group turns on the same Groq-primary, Gemini-fallback policy.
+  const mode = getAIProviderMode();
 
   if (mode !== 'gemini' && process.env.GROQ_API_KEY) {
     const groqModel = resolveGroqModel(process.env.GROQ_MODEL);
