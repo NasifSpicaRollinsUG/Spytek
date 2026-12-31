@@ -38,7 +38,7 @@ export const STATUS_OBSERVANCES_2027 = Object.freeze([
 ]);
 
 export function getStatusCalendarContext(dateKey, ownerBirthdayMonthDay = process.env.SPYTEK_OWNER_BIRTHDAY_MMDD) {
-  if (typeof dateKey !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(dateKey)) {
+  if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
     throw new TypeError('A valid YYYY-MM-DD calendar date is required.');
   }
   const monthDay = dateKey.slice(5);
@@ -49,7 +49,7 @@ export function getStatusCalendarContext(dateKey, ownerBirthdayMonthDay = proces
     .filter((item) => item.date === dateKey)
     .map((item) => ({ ...item }));
   const birthdayConfigured = typeof ownerBirthdayMonthDay === 'string'
-    && /^\\d{2}-\\d{2}$/.test(ownerBirthdayMonthDay)
+    && /^\d{2}-\d{2}$/.test(ownerBirthdayMonthDay)
     && ownerBirthdayMonthDay === monthDay;
   const ownerBirthday = birthdayConfigured
     ? [{
