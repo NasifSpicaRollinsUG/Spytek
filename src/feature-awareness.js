@@ -45,7 +45,7 @@ export function formatVerifiedFeatureContext() {
 }
 
 function normalizeJid(value) {
-  const jid = String(value || '').trim().toLowerCase().replace(/:\\d+(?=@)/, '');
+  const jid = String(value || '').trim().toLowerCase().replace(/:\d+(?=@)/, '');
   return jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid') ? jid : '';
 }
 
@@ -113,6 +113,12 @@ async function runAnnouncementCycle(sock, { now, activeWithinMs }) {
   let skipped = users.length - eligible.length;
   for (const user of eligible) {
     const jid = normalizeJid(user?.jid);
+    const latest = await getBotSettings();
+    const current = (latest.featureAwarenessUsers || []).find((item) => normalizeJid(item?.jid) === jid);
+    if (!current || current.optedOut || current.announcedReleaseId === FEATURE_AWARENESS_RELEASE_ID) {
+      skipped += 1;
+      continue;
+    }
     try {
       await sock.sendMessage(jid, { text: announcement });
       await updateBotSettings((current) => ({
