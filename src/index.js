@@ -26,7 +26,6 @@ import {
 } from './message-handler.js';
 import { processProactiveCheckins } from './checkins.js';
 import { isMineAppreciationDue, sendMineAppreciationOnce } from './mine-appreciation.js';
-import { processFeatureAwarenessAnnouncements } from './feature-awareness.js';
 import { generateMineProactiveMessage } from './brain.js';
 import { findOwnerPrivateChatJid, processOwnerGreeting, recordOwnerActivity } from './owner-greetings.js';
 import { processDueSuspensions } from './moderation.js';
@@ -217,23 +216,7 @@ const groupIntelligenceTimer = setInterval(async () => {
 }, 60 * 1000);
 groupIntelligenceTimer.unref?.();
 
-// Feature announcements are generated from the verified capability inventory.
-// Delivery is deduplicated per user and release; users can opt out with !updates off.
-let featureAwarenessRunning = false;
-const featureAwarenessTimer = setInterval(async () => {
-  if (!sock || !isConnected || featureAwarenessRunning || shuttingDown) return;
-  featureAwarenessRunning = true;
-  try {
-    const result = await processFeatureAwarenessAnnouncements(sock);
-    if (result.sent) console.info('Spytek feature awareness: sent ' + result.sent + ' release announcement(s).');
-  } catch (error) {
-    recordRuntimeError('Feature-awareness scheduler', error);
-  } finally {
-    featureAwarenessRunning = false;
-  }
-}, 60 * 1000);
-featureAwarenessTimer.unref?.();
-
+// Private-chat feature alert delivery is retired. Release announcements belong in Status.
 // Autonomous intelligence runs on the existing connected socket. Its own
 // persisted cadence limits actions; it never creates a second WhatsApp session.
 let autonomyRunning = false;
