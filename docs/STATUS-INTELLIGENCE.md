@@ -25,3 +25,7 @@ The list is stored in the existing Spytek settings record in Neon. `!statuses cl
 - Only updates delivered to the linked WhatsApp account can be recorded.
 - WhatsApp Status normally expires after 24 hours. Expired or ignored history-sync items are not retained.
 - The feature does not mark statuses as read, react to them, or message their authors.
+
+## Deployment requirement for the WhatsApp session lock
+
+The app's general `DATABASE_URL` may use Neon's transaction pooler. The WhatsApp singleton lock is session-level, so production must also set `WHATSAPP_LOCK_DATABASE_URL` to the same database's direct (non-pooled) PostgreSQL connection string. Do not use a hostname containing `-pooler` for this variable. The lock uses a separate one-connection pool; normal database traffic continues to use `DATABASE_URL`.
