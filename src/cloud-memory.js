@@ -221,9 +221,9 @@ async function ensureRecall(p) {
   await recallReady;
 }
 export function createCloudMemoryRecallTerms(value, key = parseCloudMemoryKey()) {
-  if (!key || key.length !== 32) return [...new Set(String(value || '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])]
+  return [...new Set(String(value || '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])]
     .slice(0, 80)
-    .map((term) => mac(key, term, 'hex'));
+    .map((term) => key && key.length === 32 ? mac(key, term, 'hex') : hash(term));
 }
 export function isCloudMemoryQueueAvailable(env = process.env) {
   return Boolean(env.DATABASE_URL);
@@ -246,8 +246,8 @@ export async function queueCloudMemoryMessage(record) {
   }
   const payload = Buffer.from(JSON.stringify({ ...record, archiveId: id }));
   await p.query('INSERT INTO public.spi_tech_cloud_memory_pending (id,scope,conversation_hash,message_at,ciphertext,size_bytes) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING', [id, record.scope, conversationHash, record.timestamp, payload, payload.length]);
-  // A small encrypted PostgreSQL recall index serves recent context quickly.
-  // The permanent encrypted object archive remains the source of truth.
+  // A small PostgreSQL recall index serves recent context quickly.
+  // The private object-storage bucket holds the permanent archive.
   if (record.scope === 'private') {
     try {
       await ensureRecall(p);
@@ -264,9 +264,8 @@ export async function queueCloudMemoryMessage(record) {
 }
 const dayKey = (value) => new Date(value).toISOString().slice(0, 10);
 async function uploadBatch(rows, c) {
-  const records = rows.map((row) => JSON.parse(decryptCloudMemoryBytes(row.ciphertext, c.key).toString('utf8')));
+  const records = rows.map((row) => decodePendingRecord(row.ciphertext, c.key));
   const compressed = gzipSync(Buffer.from(records.map((item) => JSON.stringify(item)).join('\n') + '\n'));
-  const encrypted = encrypt(compressed, c.key);
   const batchId = hash(rows.map((row) => row.id).sort().join('\n')).slice(0, 32);
   const first = rows[0];
   const maxArchiveBytes = getCloudMemoryArchiveLimitBytes(process.env, c.provider);
@@ -281,7 +280,7 @@ async function uploadBatch(rows, c) {
     if (Number(stored.rows[0]?.bytes || 0) + compressed.length > maxArchiveBytes) {
       throw new Error('Configured cloud archive safety cap reached; uploads are paused to protect the free storage allowance.');
     }
-    await objectStorage('PUT', objectKey.replace(/\\.jsonl\\.gz\\.enc$/, '.jsonl.gz'), compressed, c.provider);
+    await objectStorage('PUT', objectKey, compressed, c.provider);
     await client.query('INSERT INTO public.spi_tech_cloud_memory_objects (object_key,scope,conversation_hash,day_key,message_count,min_message_at,max_message_at,compressed_bytes,storage_provider) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (object_key) DO UPDATE SET message_count=EXCLUDED.message_count,min_message_at=EXCLUDED.min_message_at,max_message_at=EXCLUDED.max_message_at,compressed_bytes=EXCLUDED.compressed_bytes,storage_provider=EXCLUDED.storage_provider', [objectKey.replace(/\\.jsonl\\.gz\\.enc$/, '.jsonl.gz'), first.scope, first.conversation_hash, dayKey(first.message_at), rows.length, min.toISOString(), max.toISOString(), compressed.length, c.provider]);
     await client.query('DELETE FROM public.spi_tech_cloud_memory_pending WHERE id = ANY($1::text[])', [rows.map((row) => row.id)]);
     await client.query('COMMIT');
@@ -434,7 +433,7 @@ export async function searchCloudMemoryMessages({
   const stopwords = new Set(['what','when','where','who','why','how','did','does','do','is','are','was','were','the','a','an','and','or','to','of','in','on','at','for','with','that','this','we','you','i','they','he','she','it','about','tell','me','please','can','could','would','first','earliest','last','latest','time','message','sent','send']);
   const terms = String(query || '').toLowerCase().split(/\s+/).map((word) => word.replace(/[^\p{L}\p{N}]/gu, '')).filter((word) => word.length > 1 && !stopwords.has(word)).slice(0, 12);
   const matches = [];
-  // Include encrypted records that are queued for upload as well as objects
+  // Include records that are queued for upload as well as objects
   // already in remote storage, so newly received messages remain recallable.
   const pending = await p.query(
     'SELECT ciphertext FROM public.spi_tech_cloud_memory_pending WHERE conversation_hash=$1 AND message_at >= $2 AND message_at < $3 ORDER BY message_at ' + (order === 'oldest' ? 'ASC' : 'DESC') + ' LIMIT $4',
