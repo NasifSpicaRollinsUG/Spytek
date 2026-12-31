@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Pool } from 'pg';
 import { performance } from 'node:perf_hooks';
 import { randomBytes } from 'node:crypto';
-import { normalizeHumanMirrorState, normalizeHumanMirrorSelfModel, normalizeHumanMirrorRecord, hashHumanMirrorScope } from './human-mirror-state.js';
+import { normalizeHumanMirrorRecord, hashHumanMirrorScope } from './human-mirror-state.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { hashActivityIdentity, summarizeGroupActivity } from './group-activity.js';
 
