@@ -109,9 +109,9 @@ export function createStatusAudienceTracker({ resolveAudience } = {}) {
         invalidationReason = 'lid_mapping_changed_refresh_required';
         contacts.delete(normalizeJid(previous.pn));
       }
+      // Mappings are identity aliases, not proof that either person is in
+      // the saved address book. Never add them to the contact audience.
       mappings.set(lid, { lid, pn });
-      contacts.set(lid, lid);
-      contacts.set(pn, pn);
       revision += 1;
       return true;
     },
@@ -160,9 +160,25 @@ export function createStatusAudienceTracker({ resolveAudience } = {}) {
       }
 
       try {
+        const ownerCandidates = new Set(
+          (Array.isArray(ownerJids) ? ownerJids : [ownerJids])
+            .map(normalizeJid)
+            .filter(isUserJid)
+        );
+        // A device can identify the same owner by LID or phone-number JID.
+        for (const { lid, pn } of mappings.values()) {
+          if (ownerCandidates.has(lid) || ownerCandidates.has(pn)) {
+            ownerCandidates.add(lid);
+            ownerCandidates.add(pn);
+          }
+        }
+
+        // Baileys expects contacts to be the saved address book, excluding
+        // the account owner. A mapping alone never makes someone a contact.
+        const eligibleContacts = [...contacts.keys()].filter((jid) => !ownerCandidates.has(jid));
         const resolved = resolveAudience(statusPrivacy, {
           isCurrent: true,
-          contacts: [...contacts.keys()],
+          contacts: eligibleContacts,
           contactsComplete: true,
           mappings: [...mappings.values()]
         });
@@ -177,23 +193,11 @@ export function createStatusAudienceTracker({ resolveAudience } = {}) {
             ownerIncluded: false,
             revision,
             privacyUpdatedAt,
-            contactCount: contacts.size,
+            contactCount: eligibleContacts.length,
             mappingCount: mappings.size
           };
         }
 
-        const ownerCandidates = new Set(
-          (Array.isArray(ownerJids) ? ownerJids : [ownerJids])
-            .map(normalizeJid)
-            .filter(isUserJid)
-        );
-        // A device can identify the same owner by LID or phone-number JID.
-        for (const { lid, pn } of mappings.values()) {
-          if (ownerCandidates.has(lid) || ownerCandidates.has(pn)) {
-            ownerCandidates.add(lid);
-            ownerCandidates.add(pn);
-          }
-        }
         const ownerMentionJid = audience.find((jid) => ownerCandidates.has(jid)) || null;
 
         return {
@@ -204,7 +208,7 @@ export function createStatusAudienceTracker({ resolveAudience } = {}) {
           ownerMentionJid,
           revision,
           privacyUpdatedAt,
-          contactCount: contacts.size,
+          contactCount: eligibleContacts.length,
           mappingCount: mappings.size
         };
       } catch {
