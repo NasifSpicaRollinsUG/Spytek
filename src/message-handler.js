@@ -38,6 +38,8 @@ import {
   clearHumanMirrorState
 } from './store.js';
 
+import { getFeatureUpdatesReply, trackFeatureAwarenessUser, setFeatureAwarenessOptOut } from './feature-awareness.js';
+
 import {
   think,
   thinkPrivate,
@@ -507,6 +509,19 @@ async function handleMessageInternal(sock, message) {
     // different Signal session and leave the recipient with "Waiting for this
     // message". Never rewrite an incoming LID to its PN alias for replies.
     const replyJid = getPrivateReplyJid(message) || remoteJid;
+    void trackFeatureAwarenessUser(replyJid).catch((error) => console.warn('Feature-awareness user tracking failed:', error.message));
+    const updatesCommand = privateText.match(/^!updates(?:\s+(on|off))?\s*$/i);
+    if (updatesCommand) {
+      const action = String(updatesCommand[1] || '').toLowerCase();
+      if (action === 'off' || action === 'on') {
+        await setFeatureAwarenessOptOut(replyJid, action === 'off');
+        await sock.sendMessage(replyJid, { text: action === 'off' ? 'Feature announcements are paused. You can still use !updates whenever you want.' : 'Feature announcements are enabled again.' });
+        return;
+      }
+      const answer = await getFeatureUpdatesReply({ conversationId: replyJid, mode: 'explain' });
+      await sock.sendMessage(replyJid, { text: answer || 'I cannot verify the current feature details right now. Please try !updates again shortly.' });
+      return;
+    }
     if (await handleOwnerPhoneApproval(sock, message, { text: privateText, isAuthenticatedOwner })) return;
 
     // Only the verified owner may enter Mine's isolated test session.
@@ -1569,6 +1584,11 @@ async function handleMessageInternal(sock, message) {
       .split(/\s+/);
     const command = (rawCommand || '').toLowerCase();
     const target = mentionedJids[0] || (command === 'unban' ? phoneNumberToJid(args[0]) : null);
+
+    if (command === 'updates') {
+      const answer = await getFeatureUpdatesReply({ conversationId: remoteJid, mode: 'explain' });
+      return sock.sendMessage(remoteJid, { text: answer || 'I cannot verify the current feature details right now. Please try !updates again shortly.' });
+    }
 
     if (command === 'personalization') {
       const action = (args[0] || 'show').toLowerCase();
