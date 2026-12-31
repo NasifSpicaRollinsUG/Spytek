@@ -8,8 +8,6 @@ if (!process.env.DATABASE_URL) {
 }
 
 const suffix = randomBytes(6).toString('hex');
-process.env.MINE_ARCHIVE_ENCRYPTION_KEY = randomBytes(32).toString('hex');
-process.env.CLOUD_MEMORY_ENCRYPTION_KEY = randomBytes(32).toString('hex');
 const verificationPool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false } });
 const [storeA, storeB] = await Promise.all([
   import(`../src/store.js?store-instance=a-${suffix}`),
@@ -19,7 +17,7 @@ const groupId = `db-concurrency-${suffix}@g.us`;
 const expected = 100;
 const archiveMessageId = `archive-${suffix}`;
 const humanMirrorScope = `private:human-mirror-concurrency-${suffix}`;
-const humanMirrorScopeHash = hashHumanMirrorScope(humanMirrorScope, process.env.CLOUD_MEMORY_ENCRYPTION_KEY);
+const humanMirrorScopeHash = hashHumanMirrorScope(humanMirrorScope, process.env.DATABASE_URL);
 let archiveId = null;
 
 try {
@@ -54,14 +52,14 @@ try {
   const mirrorState = await storeB.getHumanMirrorState(humanMirrorScope);
   assert.equal(mirrorState.interactionCount, mirrorUpdates, 'Concurrent Human Mirror writes must not overwrite experience updates.');
   assert.equal(mirrorState.observations[0]?.value, 'prefers concise replies');
-  const encryptedMirror = await verificationPool.query(
-    'SELECT scope_hash, encrypted_state::text AS encrypted_state FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1',
+  const storedMirror = await verificationPool.query(
+    'SELECT scope_hash, state_payload::text AS state_payload FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1',
     [humanMirrorScopeHash]
   );
-  assert.equal(encryptedMirror.rowCount, 1);
-  assert.equal(encryptedMirror.rows[0].scope_hash.includes('human-mirror-concurrency'), false);
-  assert.equal(encryptedMirror.rows[0].encrypted_state.includes('prefers concise replies'), false);
-  console.log('PostgreSQL Human Mirror check passed: concurrent experience updates survived cross-instance reads and remained encrypted.');
+  assert.equal(storedMirror.rowCount, 1);
+  assert.equal(storedMirror.rows[0].scope_hash.includes('human-mirror-concurrency'), false);
+  assert.equal(storedMirror.rows[0].state_payload.includes('prefers concise replies'), true);
+  console.log('PostgreSQL Human Mirror check passed: concurrent experience updates survived cross-instance reads in plaintext JSON.');
 
 
   const archiveWrite = await storeA.archiveMineMessage({
@@ -79,12 +77,12 @@ try {
   archiveId = archiveWrite.id;
 
   const stored = await verificationPool.query(
-    'SELECT ciphertext FROM public.spi_tech_mine_archive WHERE id = $1',
+    'SELECT payload::text AS payload FROM public.spi_tech_mine_archive WHERE id = $1',
     [archiveId]
   );
   assert.equal(stored.rowCount, 1);
   assert.equal(
-    stored.rows[0].ciphertext.toString('utf8').includes('private archive integration test'),
+    stored.rows[0].payload.includes('private archive integration test'),
     true,
     'Mine archive payloads are intentionally stored as plaintext JSON.'
   );
