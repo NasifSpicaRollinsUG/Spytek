@@ -8,6 +8,10 @@ const DAY_MS = 86400000;
 let pool = null;
 let ready = null;
 let lastWarningAt = 0;
+let tigrisPausedUntil = 0;
+let tigrisPauseReason = '';
+const TIGRIS_AUTH_FAILURE_COOLDOWN_MS = 15 * 60 * 1000;
+const TIGRIS_SERVER_FAILURE_COOLDOWN_MS = 2 * 60 * 1000;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const mac = (key, value, encoding) => createHmac('sha256', key).update(value).digest(encoding);
 
@@ -181,7 +185,10 @@ async function reserveTigrisOperation(operation) {
 }
 async function objectStorage(method, key, body = null, requestedProvider = null) {
   const c = requestedProvider ? resolveCloudMemoryStorageConfig(process.env, requestedProvider) : config();
-  if (!c) throw new Error('Cloud memory storage credentials and encryption key are not configured for ' + (requestedProvider || 'the active provider') + '.');
+  if (!c) throw new Error('Cloud memory storage credentials are not configured for ' + (requestedProvider || 'the active provider') + '.');
+  if (c.provider === 'tigris' && Date.now() < tigrisPausedUntil) {
+    throw new Error('Tigris storage is temporarily paused after a previous provider error: ' + (tigrisPauseReason || 'retry cooldown active'));
+  }
   if (c.provider === 'tigris') await reserveTigrisOperation(method === 'PUT' ? 'put' : 'get');
   const basePath = c.endpoint.pathname.replace(/\/+$/g, '');
   const uri = basePath + '/' + awsEncode(c.bucket) + '/' + key.split('/').map(awsEncode).join('/');
@@ -206,7 +213,24 @@ async function objectStorage(method, key, body = null, requestedProvider = null)
     method, headers: { 'x-amz-date': date, 'x-amz-content-sha256': payloadHash, authorization, ...(method === 'PUT' ? { 'content-type': 'application/octet-stream' } : {}) },
     body: method === 'PUT' ? payload : undefined, signal: AbortSignal.timeout(30000)
   });
-  if (!response.ok) throw new Error(c.provider.toUpperCase() + ' ' + method + ' failed (HTTP ' + response.status + '): ' + (await response.text().catch(() => '')).slice(0, 180));
+  if (!response.ok) {
+    const responseText = await response.text().catch(() => '');
+    const code = responseText.match(/<Code>([^<]+)<\\/Code>/i)?.[1] || '';
+    const message = responseText.match(/<Message>([^<]+)<\\/Message>/i)?.[1] || '';
+    const detail = [code, message].filter(Boolean).join(': ') || responseText.slice(0, 240);
+    if (c.provider === 'tigris' && (response.status === 401 || response.status === 403)) {
+      tigrisPausedUntil = Date.now() + TIGRIS_AUTH_FAILURE_COOLDOWN_MS;
+      tigrisPauseReason = detail || ('HTTP ' + response.status);
+    } else if (c.provider === 'tigris' && response.status >= 500) {
+      tigrisPausedUntil = Date.now() + TIGRIS_SERVER_FAILURE_COOLDOWN_MS;
+      tigrisPauseReason = detail || ('HTTP ' + response.status);
+    }
+    throw new Error(c.provider.toUpperCase() + ' ' + method + ' failed (HTTP ' + response.status + '): ' + detail);
+  }
+  if (c.provider === 'tigris') {
+    tigrisPausedUntil = 0;
+    tigrisPauseReason = '';
+  }
   return method === 'GET' ? Buffer.from(await response.arrayBuffer()) : true;
 }
 let recallReady = null;
@@ -294,6 +318,9 @@ async function uploadBatch(rows, c) {
 export async function flushCloudMemoryArchive({ limit = 200 } = {}) {
   const c = config();
   if (!c || !process.env.DATABASE_URL) return 0;
+  // Stop repeated billable requests while Tigris credentials or availability
+  // are failing. A restart after correcting credentials clears this circuit. 
+  if (c.provider === 'tigris' && Date.now() < tigrisPausedUntil) return 0;
   const p = await ensure();
   const claim = await p.query("WITH selected AS (SELECT id FROM public.spi_tech_cloud_memory_pending WHERE status='pending' OR (status='claimed' AND claimed_at < now() - interval '10 minutes') ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED) UPDATE public.spi_tech_cloud_memory_pending q SET status='claimed',claimed_at=now() FROM selected WHERE q.id=selected.id RETURNING q.id,q.scope,q.conversation_hash,q.message_at,q.ciphertext", [Math.max(1, Math.min(1000, Number(limit) || 200))]);
   const groups = new Map();
@@ -352,6 +379,9 @@ export async function getCloudMemoryStatus() {
     archiveUsagePercent: 0,
     storageProviders: [],
     providerArchiveBytes: 0,
+    storagePaused: configuration.provider === 'tigris' && Date.now() < tigrisPausedUntil,
+    storagePauseReason: configuration.provider === 'tigris' && Date.now() < tigrisPausedUntil ? tigrisPauseReason : null,
+    storageRetryAt: configuration.provider === 'tigris' && Date.now() < tigrisPausedUntil ? new Date(tigrisPausedUntil).toISOString() : null,
     tigrisFreeTier: configuration.provider === 'tigris' ? {
       storageAllowanceBytes: TIGRIS_FREE_TIER.storageBytes,
       archiveSafetyBytes: archiveLimitBytes,
@@ -544,5 +574,7 @@ export async function closeCloudMemoryPool() {
   ready = null;
   recallReady = null;
   lastRecallCleanupAt = 0;
+  tigrisPausedUntil = 0;
+  tigrisPauseReason = '';
   await active.end();
 }
