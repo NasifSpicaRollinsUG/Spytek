@@ -1,0 +1,74 @@
+name: Render Free Wake and WhatsApp Readiness
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Four low-frequency wake checks per day (UTC). This is only a readiness
+    # probe; the Neon-backed daily publishing limit will be implemented later.
+    - cron: '17 */6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-free-wake-probe
+  cancel-in-progress: false
+
+jobs:
+  wake-and-check:
+    name: Wake Render and verify WhatsApp readiness
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wake the existing Render web service
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_url="https://whatsapp-group-ai-u8y6.onrender.com"
+
+          echo "Requesting the existing health endpoint to wake Render if it is asleep."
+          curl --silent --show-error --fail \
+            --retry 5 --retry-delay 5 --retry-connrefused \
+            --connect-timeout 10 --max-time 90 \
+            "$base_url/health" --output /tmp/spytek-health.json
+
+          node --input-type=commonjs -e '
+            const health = require("/tmp/spytek-health.json");
+            console.log(JSON.stringify({
+              service: health.service,
+              server: health.server,
+              whatsapp: health.whatsapp,
+              connectionState: health.connectionState,
+              uptimeSeconds: health.uptimeSeconds
+            }, null, 2));
+          '
+
+      - name: Wait for the existing WhatsApp session to become ready
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_url="https://whatsapp-group-ai-u8y6.onrender.com"
+
+          for attempt in $(seq 1 60); do
+            if curl --silent --show-error --fail \
+              --connect-timeout 10 --max-time 20 \
+              "$base_url/ready" --output /tmp/spytek-ready.json; then
+              echo "Spytek reports WhatsApp ready:"
+              node --input-type=commonjs -e '
+                const ready = require("/tmp/spytek-ready.json");
+                console.log(JSON.stringify({
+                  service: ready.service,
+                  ready: ready.ready,
+                  whatsapp: ready.whatsapp
+                }, null, 2));
+              '
+              exit 0
+            fi
+            echo "WhatsApp is not ready yet (attempt $attempt/60); waiting 10 seconds."
+            sleep 10
+          done
+
+          echo "WhatsApp did not become ready within the 10-minute readiness window."
+          echo "Latest health response:"
+          cat /tmp/spytek-health.json
+          exit 1
