@@ -95,8 +95,6 @@ export function resolveCloudMemoryStorageConfig(env = process.env, requestedProv
   const keyValue = String(env.CLOUD_MEMORY_ENCRYPTION_KEY || '').trim();
   const key = /^[a-f0-9]{64}$/i.test(keyValue) ? Buffer.from(keyValue, 'hex') : Buffer.from(keyValue, 'base64');
   const encryptionKey = key.length === 32 ? key : null;
-  if (!encryptionKey) return null;
-
   const tigrisPresent = ['CLOUD_MEMORY_S3_ACCESS_KEY_ID', 'CLOUD_MEMORY_S3_SECRET_ACCESS_KEY', 'CLOUD_MEMORY_S3_BUCKET', 'CLOUD_MEMORY_S3_ENDPOINT', 'CLOUD_MEMORY_S3_REGION',
     'TIGRIS_ACCESS_KEY_ID', 'TIGRIS_SECRET_ACCESS_KEY', 'TIGRIS_BUCKET', 'TIGRIS_ENDPOINT', 'TIGRIS_REGION']
     .some((name) => String(env[name] || '').trim());
@@ -131,6 +129,11 @@ export function resolveCloudMemoryStorageConfig(env = process.env, requestedProv
   return null;
 }
 function config() { return resolveCloudMemoryStorageConfig(); }
+function decodePendingRecord(value, key) {
+  const bytes = Buffer.from(value);
+  const plain = bytes.subarray(0, 4).toString() === 'STM1' ? decryptCloudMemoryBytes(bytes, key) : bytes;
+  return JSON.parse(plain.toString('utf8'));
+}
 export function isCloudMemoryConfigured() { return Boolean(config() && process.env.DATABASE_URL); }
 function db() {
   if (!process.env.DATABASE_URL) throw new Error('Cloud memory requires DATABASE_URL.');
@@ -218,19 +221,17 @@ async function ensureRecall(p) {
   await recallReady;
 }
 export function createCloudMemoryRecallTerms(value, key = parseCloudMemoryKey()) {
-  if (!key || key.length !== 32) throw new Error('A 32-byte cloud memory encryption key is required.');
-  return [...new Set(String(value || '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])]
+  if (!key || key.length !== 32) return [...new Set(String(value || '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])]
     .slice(0, 80)
     .map((term) => mac(key, term, 'hex'));
 }
 export function isCloudMemoryQueueAvailable(env = process.env) {
-  return Boolean(env.DATABASE_URL && parseCloudMemoryKey(env.CLOUD_MEMORY_ENCRYPTION_KEY));
+  return Boolean(env.DATABASE_URL);
 }
 
 export async function queueCloudMemoryMessage(record) {
   if (!record || !['group', 'private'].includes(record.scope) || !record.conversationId || !isCloudMemoryQueueAvailable()) return false;
   if (record.scope === 'private' && process.env.CLOUD_MEMORY_ARCHIVE_PRIVATE === 'false' && record.archiveCategory !== 'autonomous_journal') return false;
-  const encryptionKey = parseCloudMemoryKey();
   const p = await ensure();
   const conversationHash = hash(String(record.conversationId).toLowerCase());
   const identity = record.messageId || [record.timestamp, record.senderId, record.text].join('|');
@@ -243,14 +244,14 @@ export async function queueCloudMemoryMessage(record) {
     }
     return false;
   }
-  const payload = encrypt(JSON.stringify({ ...record, archiveId: id }), encryptionKey);
+  const payload = Buffer.from(JSON.stringify({ ...record, archiveId: id }));
   await p.query('INSERT INTO public.spi_tech_cloud_memory_pending (id,scope,conversation_hash,message_at,ciphertext,size_bytes) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING', [id, record.scope, conversationHash, record.timestamp, payload, payload.length]);
   // A small encrypted PostgreSQL recall index serves recent context quickly.
   // The permanent encrypted object archive remains the source of truth.
   if (record.scope === 'private') {
     try {
       await ensureRecall(p);
-      const recallTerms = createCloudMemoryRecallTerms(record.text, encryptionKey);
+      const recallTerms = createCloudMemoryRecallTerms(record.text);
       await p.query(
         'INSERT INTO public.spi_tech_cloud_memory_recall (id,scope,conversation_hash,message_at,terms,ciphertext) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING',
         [id, record.scope, conversationHash, record.timestamp, recallTerms, payload]
@@ -269,7 +270,7 @@ async function uploadBatch(rows, c) {
   const batchId = hash(rows.map((row) => row.id).sort().join('\n')).slice(0, 32);
   const first = rows[0];
   const maxArchiveBytes = getCloudMemoryArchiveLimitBytes(process.env, c.provider);
-  const objectKey = c.prefix + '/v1/' + first.scope + '/' + first.conversation_hash + '/' + dayKey(first.message_at) + '/' + batchId + '.jsonl.gz.enc';
+  const objectKey = c.prefix + '/v1/' + first.scope + '/' + first.conversation_hash + '/' + dayKey(first.message_at) + '/' + batchId + '.jsonl.gz';
   const min = rows.reduce((v, row) => new Date(row.message_at) < v ? new Date(row.message_at) : v, new Date(first.message_at));
   const max = rows.reduce((v, row) => new Date(row.message_at) > v ? new Date(row.message_at) : v, new Date(first.message_at));
   const client = await db().connect();
@@ -277,11 +278,11 @@ async function uploadBatch(rows, c) {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('spi-tech-cloud-memory-storage-cap'))");
     const stored = await client.query('SELECT COALESCE(SUM(compressed_bytes),0)::bigint AS bytes FROM public.spi_tech_cloud_memory_objects WHERE storage_provider=$1', [c.provider]);
-    if (Number(stored.rows[0]?.bytes || 0) + encrypted.length > maxArchiveBytes) {
+    if (Number(stored.rows[0]?.bytes || 0) + compressed.length > maxArchiveBytes) {
       throw new Error('Configured cloud archive safety cap reached; uploads are paused to protect the free storage allowance.');
     }
-    await objectStorage('PUT', objectKey, encrypted, c.provider);
-    await client.query('INSERT INTO public.spi_tech_cloud_memory_objects (object_key,scope,conversation_hash,day_key,message_count,min_message_at,max_message_at,compressed_bytes,storage_provider) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (object_key) DO UPDATE SET message_count=EXCLUDED.message_count,min_message_at=EXCLUDED.min_message_at,max_message_at=EXCLUDED.max_message_at,compressed_bytes=EXCLUDED.compressed_bytes,storage_provider=EXCLUDED.storage_provider', [objectKey, first.scope, first.conversation_hash, dayKey(first.message_at), rows.length, min.toISOString(), max.toISOString(), encrypted.length, c.provider]);
+    await objectStorage('PUT', objectKey.replace(/\\.jsonl\\.gz\\.enc$/, '.jsonl.gz'), compressed, c.provider);
+    await client.query('INSERT INTO public.spi_tech_cloud_memory_objects (object_key,scope,conversation_hash,day_key,message_count,min_message_at,max_message_at,compressed_bytes,storage_provider) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (object_key) DO UPDATE SET message_count=EXCLUDED.message_count,min_message_at=EXCLUDED.min_message_at,max_message_at=EXCLUDED.max_message_at,compressed_bytes=EXCLUDED.compressed_bytes,storage_provider=EXCLUDED.storage_provider', [objectKey.replace(/\\.jsonl\\.gz\\.enc$/, '.jsonl.gz'), first.scope, first.conversation_hash, dayKey(first.message_at), rows.length, min.toISOString(), max.toISOString(), compressed.length, c.provider]);
     await client.query('DELETE FROM public.spi_tech_cloud_memory_pending WHERE id = ANY($1::text[])', [rows.map((row) => row.id)]);
     await client.query('COMMIT');
   } catch (error) {
@@ -307,7 +308,7 @@ export async function flushCloudMemoryArchive({ limit = 200 } = {}) {
     try { await uploadBatch(rows, c); uploaded += rows.length; }
     catch (error) {
       await p.query("UPDATE public.spi_tech_cloud_memory_pending SET status='pending',claimed_at=NULL WHERE id=ANY($1::text[])", [rows.map((row) => row.id)]).catch(() => {});
-      console.warn('Cloud memory upload failed; encrypted records remain queued:', error.message);
+      console.warn('Cloud memory upload failed; records remain queued:', error.message);
     }
   }
   return uploaded;
@@ -321,14 +322,13 @@ export function getCloudMemoryConfigurationStatus(env = process.env) {
   const selectedProvider = ['r2', 'tigris'].includes(requested) ? requested : (hasLegacyS3 ? 'tigris' : 'r2');
   const resolved = resolveCloudMemoryStorageConfig(env, selectedProvider);
   const required = selectedProvider === 'tigris'
-    ? ['CLOUD_MEMORY_S3_ACCESS_KEY_ID or TIGRIS_ACCESS_KEY_ID', 'CLOUD_MEMORY_S3_SECRET_ACCESS_KEY or TIGRIS_SECRET_ACCESS_KEY', 'CLOUD_MEMORY_S3_BUCKET or TIGRIS_BUCKET', 'CLOUD_MEMORY_ENCRYPTION_KEY']
-    : ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_R2_ACCESS_KEY_ID', 'CLOUDFLARE_R2_SECRET_ACCESS_KEY', 'CLOUDFLARE_R2_BUCKET', 'CLOUD_MEMORY_ENCRYPTION_KEY'];
+    ? ['CLOUD_MEMORY_S3_ACCESS_KEY_ID or TIGRIS_ACCESS_KEY_ID', 'CLOUD_MEMORY_S3_SECRET_ACCESS_KEY or TIGRIS_SECRET_ACCESS_KEY', 'CLOUD_MEMORY_S3_BUCKET or TIGRIS_BUCKET']
+    : ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_R2_ACCESS_KEY_ID', 'CLOUDFLARE_R2_SECRET_ACCESS_KEY', 'CLOUDFLARE_R2_BUCKET'];
   const present = (name) => {
     if (name.includes(' or ')) return name.split(' or ').some((part) => String(env[part] || '').trim());
     return Boolean(String(env[name] || '').trim());
   };
   const missing = required.filter((name) => !present(name));
-  if (!key && !missing.includes('CLOUD_MEMORY_ENCRYPTION_KEY')) missing.push('CLOUD_MEMORY_ENCRYPTION_KEY (must decode to exactly 32 bytes)');
   if (!env.DATABASE_URL) missing.push('DATABASE_URL');
   return { configured: Boolean(resolved && env.DATABASE_URL), provider: selectedProvider, missing };
 }
@@ -342,7 +342,7 @@ export async function getCloudMemoryStatus() {
     provider: configuration.provider,
     missing: configuration.missing,
     databaseConfigured: Boolean(process.env.DATABASE_URL),
-    encryptionConfigured: Boolean(parseCloudMemoryKey()),
+    encryptionConfigured: false,
     queueAvailable: isCloudMemoryQueueAvailable(),
     pendingMessages: 0,
     pendingBytes: 0,
@@ -442,7 +442,7 @@ export async function searchCloudMemoryMessages({
   );
   for (const row of pending.rows) {
     try {
-      const record = JSON.parse(decryptCloudMemoryBytes(row.ciphertext, c.key).toString('utf8'));
+      const record = decodePendingRecord(row.ciphertext, c.key);
       if (direction && record.direction !== direction) continue;
       if (senderId && record.senderId !== senderId) continue;
       const searchable = [record.text, record.senderName, record.senderId, record.messageType].join(' ').toLowerCase();
@@ -453,7 +453,8 @@ export async function searchCloudMemoryMessages({
     }
   }
   for (const item of objects.rows) {
-    const compressed = decryptCloudMemoryBytes(await objectStorage('GET', item.object_key, null, item.storage_provider || 'r2'), resolveCloudMemoryStorageConfig(process.env, item.storage_provider || 'r2')?.key || c.key);
+    const downloaded = await objectStorage('GET', item.object_key, null, item.storage_provider || 'r2');
+    const compressed = downloaded.subarray(0, 4).toString() === 'STM1' ? decryptCloudMemoryBytes(downloaded, resolveCloudMemoryStorageConfig(process.env, item.storage_provider || 'r2')?.key || c.key) : downloaded;
     for (const line of gunzipSync(compressed).toString('utf8').split('\n')) {
       if (!line) continue;
       const record = JSON.parse(line);
@@ -495,7 +496,7 @@ export async function getFastCloudMemoryContext({ conversationId, query = '', li
   const records = [];
   for (const row of rows.rows) {
     try {
-      const record = JSON.parse(decryptCloudMemoryBytes(row.ciphertext, c.key).toString('utf8'));
+      const record = decodePendingRecord(row.ciphertext, c.key);
       if (record.scope !== 'private' || String(record.conversationId || '').toLowerCase() !== conversationId.toLowerCase()) continue;
       records.push(record);
     } catch (error) {
