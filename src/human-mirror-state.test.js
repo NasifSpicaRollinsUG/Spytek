@@ -7,6 +7,7 @@ import {
   normalizeHumanMirrorSelfModel,
   normalizeHumanMirrorRecord,
   formatHumanMirrorSelfModelContext,
+  formatHumanMirrorUserProfile,
   mergeHumanMirrorUpdate,
   normalizeHumanMirrorState,
   parseHumanMirrorResponse,
@@ -295,4 +296,21 @@ test('self-model storage selects the correct schema for Abbie and Mine independe
   assert.equal(mine.observations, undefined);
   assert.match(formatHumanMirrorSelfModelContext(mine, 'Mine'), /Mine perspective/);
   assert.match(formatHumanMirrorSelfModelContext(abbie, 'Abbie'), /Abbie perspective/);
+});
+
+test('personalization review exposes only the current conversation profile and labels guesses', () => {
+  const now = Date.now();
+  const state = mergeHumanMirrorUpdate(createEmptyHumanMirrorState(), {
+    observations: [{ category: 'communication', value: 'prefers step-by-step explanations', evidence: 'explicit', confidence: 0.96 }],
+    hypotheses: [{ category: 'interest', value: 'may enjoy diagrams', evidenceBasis: 'asked for a visual explanation once', confidence: 0.58 }],
+    goals: [{ value: 'finish a coding course', status: 'active', evidence: 'explicit', confidence: 0.95 }],
+    situationalContext: [{ topic: 'current learning', detail: 'practising JavaScript', evidence: 'explicit', confidence: 0.95 }]
+  }, now);
+  const profile = formatHumanMirrorUserProfile(state);
+  assert.match(profile, /prefers step-by-step explanations/);
+  assert.match(profile, /Tentative interest: may enjoy diagrams/);
+  assert.match(profile, /finish a coding course/);
+  assert.match(profile, /practising JavaScript/);
+  assert.match(profile, /correct me naturally/i);
+  assert.doesNotMatch(profile, /relationship|trust|affection|emotional/i);
 });
