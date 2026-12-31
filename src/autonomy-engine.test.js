@@ -64,3 +64,11 @@ test('calendar context is empty on ordinary dates and rejects malformed dates', 
   assert.deepEqual(getStatusCalendarContext('2027-02-14').observances, []);
   assert.throws(() => getStatusCalendarContext('not-a-date'), /valid YYYY-MM-DD/);
 });
+
+test('2027 Uganda calendar includes national remembrance and treats lunar dates as tentative', () => {
+  assert.deepEqual(getStatusCalendarContext('2027-02-16').observances.map((item) => item.name), ['Archbishop Janani Luwum Day']);
+  const eid = getStatusCalendarContext('2027-03-10').observances.find((item) => item.name === 'Eid al-Fitr');
+  assert.equal(eid.tentative, true);
+  assert.match(eid.context, /Do not publish an Eid greeting unless this date has been officially confirmed/);
+  assert.deepEqual(getStatusCalendarContext('2027-03-26').observances.map((item) => item.name), ['Good Friday']);
+});

@@ -23,13 +23,33 @@ export const ANNUAL_STATUS_OBSERVANCES = Object.freeze([
   { date: '12-26', name: 'Boxing Day', scope: 'Uganda and other countries', context: 'A relaxed seasonal greeting, gratitude and generosity.' }
 ]);
 
+// One-off 2027 dates for Uganda's variable and nationally significant observances.
+// Eid dates are tentative lunar-calendar estimates and are deliberately marked
+// unconfirmed; Abbie must not announce them as happening unless verified closer
+// to the date by an authoritative Uganda announcement.
+export const STATUS_OBSERVANCES_2027 = Object.freeze([
+  { date: '2027-02-06', name: 'Tarehe Sita', scope: 'Uganda', context: 'A day marking the founding of the Uganda Peoples’ Defence Forces; keep the message factual and non-partisan.' },
+  { date: '2027-02-16', name: 'Archbishop Janani Luwum Day', scope: 'Uganda', context: 'A national day of remembrance; use a respectful and reflective tone.' },
+  { date: '2027-03-10', name: 'Eid al-Fitr', scope: 'Uganda and Muslim communities worldwide', tentative: true, context: 'Tentative lunar-calendar date. Do not publish an Eid greeting unless this date has been officially confirmed for Uganda.' },
+  { date: '2027-03-26', name: 'Good Friday', scope: 'Uganda and Christian communities worldwide', context: 'A solemn Christian observance; use a respectful tone.' },
+  { date: '2027-03-28', name: 'Easter Sunday', scope: 'International', context: 'A Christian celebration; keep greetings warm and do not assume every viewer celebrates.' },
+  { date: '2027-03-29', name: 'Easter Monday', scope: 'Uganda', context: 'A public holiday following Easter; a gentle seasonal greeting is appropriate.' },
+  { date: '2027-05-09', name: "Mother's Day", scope: 'International', context: 'Appreciate mothers and caregivers while recognising that the day can be sensitive for some people.' },
+  { date: '2027-05-17', name: 'Eid al-Adha', scope: 'Uganda and Muslim communities worldwide', tentative: true, context: 'Tentative lunar-calendar date. Do not publish an Eid greeting unless this date has been officially confirmed for Uganda.' },
+  { date: '2027-06-21', name: "Father's Day", scope: 'International', context: 'Appreciate fathers and caregivers while recognising that the day can be sensitive for some people.' }
+]);
+
 export function getStatusCalendarContext(dateKey) {
   if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
     throw new TypeError('A valid YYYY-MM-DD calendar date is required.');
   }
   const monthDay = dateKey.slice(5);
-  const observances = ANNUAL_STATUS_OBSERVANCES
+  const recurring = ANNUAL_STATUS_OBSERVANCES
     .filter((item) => item.date === monthDay)
     .map(({ date, ...item }) => ({ date: dateKey, ...item }));
+  const yearSpecific = STATUS_OBSERVANCES_2027
+    .filter((item) => item.date === dateKey)
+    .map((item) => ({ ...item }));
+  const observances = [...recurring, ...yearSpecific];
   return { date: dateKey, timezone: 'Africa/Kampala', observances };
 }
