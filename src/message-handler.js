@@ -1180,7 +1180,7 @@ async function handleMessageInternal(sock, message) {
     }
     if (personalizationCommand && personalizationAction === 'clear') {
       personalizationResetConfirmations.request(replyJid, remoteJid);
-      await sock.sendMessage(replyJid, { text: 'This clears the saved personalization for this private conversation only. Abbie’s identity and general learning remain unchanged. Reply !personalization confirm within 2 minutes, or !personalization cancel.' });
+      await sock.sendMessage(replyJid, { text: 'This clears the saved personalization for this private conversation only. Abbie’s identity and general learning remain unchanged. Reply confirm personalization clear within 2 minutes, or cancel personalization clear.' });
       return;
     }
     if (personalizationCommand && personalizationAction === 'confirm' && personalizationResetConfirmations.confirm(replyJid, remoteJid)) {
