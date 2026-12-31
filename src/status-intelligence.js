@@ -22,10 +22,23 @@ function unwrapStatusContent(message = {}) {
   return content;
 }
 
+function containsGroupStatusWrapper(content = {}, depth = 0) {
+  if (depth > 8 || !content || typeof content !== 'object') return false;
+  if (content.groupStatusMessageV2) return true;
+  const nested = content.ephemeralMessage?.message
+    || content.viewOnceMessage?.message
+    || content.viewOnceMessageV2?.message
+    || content.viewOnceMessageV2Extension?.message
+    || content.documentWithCaptionMessage?.message
+    || content.deviceSentMessage?.message
+    || content.editedMessage?.message;
+  return nested ? containsGroupStatusWrapper(nested, depth + 1) : false;
+}
+
 function statusKind(message, content = unwrapStatusContent(message)) {
   if (message?.statusKind === 'channel') return null;
   if (message?.statusKind === 'group' || message?.isGroupStatus === true
-    || Boolean(message?.message?.groupStatusMessageV2) || Boolean(content.groupStatusMessageV2)) {
+    || containsGroupStatusWrapper(message?.message) || Boolean(content.groupStatusMessageV2)) {
     return 'group';
   }
   if (message?.statusKind === 'personal' || message?.key?.remoteJid === 'status@broadcast') {
