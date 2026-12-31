@@ -78,7 +78,7 @@ async function getPersistentStore() {
       )`);
       // New Mine archive payloads use JSON. Legacy encrypted bytes remain untouched in their original columns.
       await storePool.query('ALTER TABLE public.spi_tech_mine_archive ADD COLUMN IF NOT EXISTS payload jsonb');
-      await storePool.query('ALTER TABLE public.spi_tech_mine_archive ALTER COLUMN nonce DROP NOT NULL, ALTER COLUMN auth_tag DROP NOT NULL');
+      await storePool.query('ALTER TABLE public.spi_tech_mine_archive ALTER COLUMN ciphertext DROP NOT NULL, ALTER COLUMN nonce DROP NOT NULL, ALTER COLUMN auth_tag DROP NOT NULL');
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_archive_conversation_time_idx ON public.spi_tech_mine_archive (conversation_id, message_at DESC)');
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_archive_persona_time_idx ON public.spi_tech_mine_archive (persona, message_at DESC)');
       await storePool.query('CREATE TABLE IF NOT EXISTS public.spi_tech_human_mirror_state (scope_hash text PRIMARY KEY, encrypted_state jsonb, updated_at timestamptz NOT NULL DEFAULT now())');
@@ -874,7 +874,7 @@ export async function getHumanMirrorState(scopeKey) {
 }
 
 export async function updateHumanMirrorState(scopeKey, updater) {
-  const secret = getHumanMirrorSecret();
+  const secret = getHumanMirrorScopeSecret();
   if (!secret || !scopeKey || typeof updater !== 'function') return null;
   return serialize(async () => {
     const recordKey = hashHumanMirrorScope(scopeKey, secret);
