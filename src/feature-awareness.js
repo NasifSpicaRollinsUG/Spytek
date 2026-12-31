@@ -81,7 +81,7 @@ export async function trackFeatureAwarenessUser(value, now = Date.now()) {
   return true;
 }
 
-export async function setGlobalFeatureAnnouncementsEnabled(enabled) {\n  await updateBotSettings((current) => ({ ...current, featureAnnouncementsEnabled: Boolean(enabled) }));\n  return Boolean(enabled);\n}\n\nexport async function setGlobalFeatureAnnouncementsEnabled(enabled) {
+export async function setGlobalFeatureAnnouncementsEnabled(enabled) {
   await updateBotSettings((current) => ({ ...current, featureAnnouncementsEnabled: Boolean(enabled) }));
   return Boolean(enabled);
 }
@@ -119,9 +119,8 @@ async function runAnnouncementCycle(sock, { now, activeWithinMs }) {
       Number.isFinite(Number(user.lastSeenAt)) && now - Number(user.lastSeenAt) <= activeWithinMs;
   });
   if (!eligible.length) return { sent: 0, skipped: users.length };
-  // Generate one evidence-based announcement, then deliver that same verified
-  // release message to each eligible user. Never generate per-user private content
-  // for a broadcast or include one user's profile in another user's message.
+  // Deliver the short release alert separately to each eligible private chat.
+  // Detailed capability information remains available only when that user asks !updates.
   const batch = eligible.slice(0, 25);
   const announcement = await generateFeatureAwarenessMessage({
     conversationId: 'release-announcement',
