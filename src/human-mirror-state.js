@@ -249,7 +249,7 @@ function cleanSelfModelText(value, limit = 180) {
 }
 
 export function createEmptyHumanMirrorSelfModel() {
-  return { version: 1, interests: [], reasoningStances: [], growthNotes: [], updatedAt: null };
+  return { version: 1, interests: [], reasoningStances: [], growthNotes: [], everydayState: null, updatedAt: null };
 }
 
 export function normalizeHumanMirrorSelfModel(value = {}) {
@@ -278,6 +278,19 @@ export function normalizeHumanMirrorSelfModel(value = {}) {
     interests,
     reasoningStances,
     growthNotes: unique((Array.isArray(model.growthNotes) ? model.growthNotes : []).map((item) => cleanSelfModelText(item, 140)).filter(Boolean)).slice(-16),
+    everydayState: (() => {
+      const item = model.everydayState && typeof model.everydayState === 'object' ? model.everydayState : null;
+      if (!item) return null;
+      const description = cleanSelfModelText(item.description, 120);
+      const evidenceBasis = cleanSelfModelText(item.evidenceBasis, 160);
+      const confidence = Number(item.confidence);
+      const observedAt = Number(item.observedAt) || null;
+      const expiresAt = Number(item.expiresAt) || null;
+      if (!description || !evidenceBasis || !observedAt || !expiresAt ||
+          expiresAt <= Date.now() || expiresAt > observedAt + 6 * 60 * 60 * 1000 ||
+          !Number.isFinite(confidence) || confidence < 0.78) return null;
+      return { description, evidenceBasis, confidence: Math.min(1, confidence), observedAt, expiresAt };
+    })(),
     updatedAt: Number(model.updatedAt) || null
   };
 }
@@ -299,6 +312,22 @@ export function mergeHumanMirrorSelfModelUpdate(previous, update, now = Date.now
   }
   const notes = (Array.isArray(update.growthNotes) ? update.growthNotes : []).map((item) => cleanSelfModelText(item, 140)).filter(Boolean);
   model.growthNotes = unique([...model.growthNotes, ...notes]).slice(-16);
+  if (update.everydayState === null) {
+    model.everydayState = null;
+  } else if (update.everydayState && typeof update.everydayState === 'object') {
+    const description = cleanSelfModelText(update.everydayState.description, 120);
+    const evidenceBasis = cleanSelfModelText(update.everydayState.evidenceBasis, 160);
+    const confidence = Number(update.everydayState.confidence);
+    if (description && evidenceBasis && Number.isFinite(confidence) && confidence >= 0.78) {
+      model.everydayState = {
+        description,
+        evidenceBasis,
+        confidence: Math.min(1, confidence),
+        observedAt: now,
+        expiresAt: now + 6 * 60 * 60 * 1000
+      };
+    }
+  }
   model.interests = model.interests.slice(-24);
   model.reasoningStances = model.reasoningStances.slice(-24);
   model.updatedAt = now;
@@ -316,6 +345,8 @@ export function formatHumanMirrorSelfModelContext(value) {
     'Independently considered positions:',
     stances || '- None saved.',
     'Growth notes: ' + (model.growthNotes.join('; ') || 'none recorded'),
+    'Abbie everyday conversational state: ' + (model.everydayState ? model.everydayState.description + ' (basis: ' + model.everydayState.evidenceBasis + '; confidence ' + model.everydayState.confidence.toFixed(2) + ')' : 'no current state established'),
+    'Treat an everyday state as temporary character continuity, not a biological fact. It expires automatically and must not be inferred from clock time alone.',
     'Keep positions consistent across people. Do not adopt a claim merely to agree with someone; revise only when stronger reasons or evidence justify it. These are evolving perspectives, not verified facts about the world.',
   ].join('\n');
 }
