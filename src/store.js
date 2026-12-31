@@ -736,7 +736,7 @@ export async function listMineArchiveMessages({ persona = 'girlfriend', limit = 
   const result = await pool.query(
     `SELECT id, persona, direction, message_at, payload, size_bytes, media_mime, media_name
      FROM public.spi_tech_mine_archive
-     WHERE persona = $1 AND ($3::timestamptz IS NULL OR (message_at, id) < ($3::timestamptz, $4::text))
+     WHERE persona = $1 AND payload IS NOT NULL AND ($3::timestamptz IS NULL OR (message_at, id) < ($3::timestamptz, $4::text))
      ORDER BY message_at DESC, id DESC LIMIT $2`,
     [persona, boundedLimit, beforeAt, beforeId]
   );
@@ -767,7 +767,7 @@ export async function getMineArchiveConversationContext({ conversationId, person
   const result = await pool.query(
     `SELECT id, direction, message_at, payload
      FROM public.spi_tech_mine_archive
-     WHERE conversation_id = $1 AND persona = $2
+     WHERE conversation_id = $1 AND persona = $2 AND payload IS NOT NULL
      ORDER BY message_at ASC, id ASC`,
     [String(conversationId), persona]
   );
@@ -824,7 +824,7 @@ export async function getMineArchiveMedia(id) {
   const pool = await getPersistentStore();
   if (!pool) return null;
   const result = await pool.query(
-    'SELECT payload FROM public.spi_tech_mine_archive WHERE id = $1',
+    'SELECT payload FROM public.spi_tech_mine_archive WHERE id = $1 AND payload IS NOT NULL',
     [String(id)]
   );
   if (!result.rows[0]) return null;
