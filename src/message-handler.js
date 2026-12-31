@@ -39,7 +39,7 @@ import {
   clearHumanMirrorState
 } from './store.js';
 
-import { getFeatureUpdatesReply, trackFeatureAwarenessUser, setFeatureAwarenessOptOut } from './feature-awareness.js';
+import { getFeatureUpdatesReply, trackFeatureAwarenessUser, setFeatureAwarenessOptOut, setGlobalFeatureAnnouncementsEnabled } from './feature-awareness.js';
 
 import {
   think,
