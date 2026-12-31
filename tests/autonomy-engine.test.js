@@ -50,7 +50,13 @@ test('planner accepts only known action types and bounded content', () => {
   assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', prompt: 'short' })), null);
 });
 
-test('legacy status enablement cannot bypass owner approval and audience readiness', () => {\n  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true }).statusAutoPublish, false);\n  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true }).statusAutoPublish, false);\n  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true, statusAudienceReady: true }).statusAutoPublish, true);\n});\n\ntest('Status quota is a maximum of two per Kampala calendar day, not a 24-hour target', () => {
+test('legacy status enablement cannot bypass owner approval and audience readiness', () => {
+  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true }).statusAutoPublish, false);
+  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true }).statusAutoPublish, false);
+  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true, statusAudienceReady: true }).statusAutoPublish, true);
+});
+
+test('Status quota is a maximum of two per Kampala calendar day, not a 24-hour target', () => {
   const first = new Date('2026-12-31T02:00:00.000Z');
   const second = new Date('2026-12-31T14:00:00.000Z');
   assert.equal(getKampalaDateKey(first), '2026-12-31');
@@ -72,7 +78,9 @@ test('Status format remains a model decision between text, image or skip', () =>
 });
 
 test('planner accepts fenced JSON and rejects arrays or unsupported actions', () => {
-  const result = parseAutonomyDecision('```json\n{"action":"none"}\n```');
+  const result = parseAutonomyDecision('```json
+{"action":"none"}
+```');
   assert.deepEqual(result, { action: 'none', text: '', prompt: '' });
   assert.equal(parseAutonomyDecision('[]'), null);
   assert.equal(parseAutonomyDecision('{"action":"private_broadcast","text":"hello there"}'), null);
