@@ -11,15 +11,19 @@ Spytek receives only the personal and group Status updates that WhatsApp deliver
 
 These commands are available only in the verified owner's private chat. Status content is not exposed in groups or to other contacts.
 
-## Automatic reactions and replies
+## Mandatory automatic reactions and private replies
 
-For a Status with text or a caption, Abbie evaluates whether any response is genuinely appropriate. The model may choose no action, one emoji reaction, a private reply, or both. It is not required to respond to every Status.
+For every eligible personal or group Status that reaches the linked account, Abbie is instructed to select an emoji reaction. For personal Statuses, she may also send a short private reply when appropriate. A private reply never replaces the required reaction. Group Statuses receive reactions only; Spytek does not post comments or replies into the group.
 
-- Personal Status: an emoji reaction may be sent to the Status; a reply, when selected, is an ordinary private WhatsApp message to its author.
-- Group Status: only a reaction is permitted. Spytek does not post a comment or reply into the group from this feature.
-- Media without a supplied caption is not downloaded or visually analysed, so Spytek does not guess what it depicts.
-- At most one private Status reply is sent to the same author within a six-hour window. Duplicate Status events are deduplicated and interaction state is retained with the Status record.
-- AI-provider failure, malformed output, uncertainty, missing text, muted authors, or disabled interactions result in no response.
+Supported Status content includes text, image, video, animated GIF, audio/voice, document and sticker message types when Baileys delivers them. Text and captions inform the AI decision. When no caption or text is available, Abbie knows only the media type and must not pretend to have viewed or heard the media or invent its contents.
+
+The maximum permitted Status media download size is 2 MiB (2,097,152 bytes). The current implementation does not download Status media at all, so actual media transfer is 0 bytes per Status and is always below this ceiling. This avoids unnecessary bandwidth, storage and provider costs. It also means image/video/audio content is not visually or acoustically analysed; only its supplied caption and media type are considered.
+
+- The model is required to return a valid emoji reaction for every eligible Status. It is retried once if it returns malformed output or no valid reaction.
+- If the AI provider or WhatsApp send operation fails, the Status is left pending rather than marked complete. A later duplicate delivery can retry it. Absolute delivery cannot be guaranteed while the phone/session, provider or WhatsApp is unavailable.
+- At most one private Status reply is sent to the same author within a six-hour window. This cooldown does not prevent the mandatory reaction.
+- Duplicate Status events are deduplicated and interaction state is retained with the Status record.
+- Muted authors, expired Statuses and owner-disabled interactions are excluded.
 
 Reactions use Baileys' documented Status reaction mechanism. They do not deliberately mark a Status as read.
 
@@ -40,9 +44,9 @@ The list is stored in the existing Spytek settings record in Neon. !statuses cle
 
 ## Limitations
 
-- Media itself is not downloaded or visually analysed; only the media type and any caption are available.
-- Only updates delivered to the linked WhatsApp account can be recorded.
-- WhatsApp Status normally expires after 24 hours. Expired or ignored history-sync items are not retained.
+- WhatsApp audience/privacy settings and linked-device delivery determine which Statuses Spytek can receive.
+- Media is not downloaded or visually/acoustically analysed, even when it is under the 2 MiB ceiling.
+- A reaction cannot be guaranteed when WhatsApp, the linked session, network or AI provider is unavailable.
 - Automatic replies are private messages, not public comments.
 - Native reposting remains a manual WhatsApp action.
 

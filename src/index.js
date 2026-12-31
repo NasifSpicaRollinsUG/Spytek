@@ -58,8 +58,8 @@ if (!useMultiFileAuthState || !fetchLatestWaWebVersion) {
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const APP_VERSION = '0.1.40';
-const RELEASE_REVISION = 'REV-022-AUTOMATIC-STATUS-INTERACTIONS';
+const APP_VERSION = '0.1.41';
+const RELEASE_REVISION = 'REV-023-MANDATORY-STATUS-RESPONSES';
 
 const phoneNumber = (process.env.WHATSAPP_PHONE_NUMBER || '').replace(/\D/g, '');
 const isValidPairingPhoneNumber = /^[0-9]{7,15}$/.test(phoneNumber);
