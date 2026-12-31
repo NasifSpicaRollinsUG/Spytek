@@ -13,7 +13,7 @@ Spytek maintains a verified capability inventory in `src/feature-awareness.js`. 
 
 The replacement is an Abbie-generated WhatsApp Status, not a broadcast of private messages. It must use the linked account's current WhatsApp Status privacy configuration, preserve the owner's audience/exclusion preferences, and mention the verified owner only when that owner is included in the audience. Baileys documents `statusJidList`, `statusMentions`, and the account's synced `statusPrivacy` setting; mention notifications do not themselves grant Status visibility.
 
-The publisher is a separate feature and is not enabled by this change. Until it is implemented, tested against the live linked account, and explicitly authorised by the owner, no automatic release Status is posted.
+The publisher is a separate feature and is not enabled yet. Its design ceiling is at most two posts per Kampala calendar day (not a target); Abbie's model chooses between text, a creative photo with caption, or skipping entirely. Until the replacement publisher is implemented, tested against the live linked account, and explicitly authorised by the owner, no automatic release Status is posted.
 
 ## Release maintenance
 
