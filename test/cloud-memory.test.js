@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { resolveCloudMemoryStorageConfig, createCloudMemoryRecallTerms } from '../src/cloud-memory.js';
 
@@ -69,14 +70,18 @@ test('incomplete Tigris credentials do not silently fall back to R2', () => {
   assert.equal(config, null);
 });
 
-test('fast recall index terms are keyed hashes, unique, bounded and Unicode-aware', () => {
+test('fast recall index terms are keyed when configured and preserve legacy hashing otherwise', () => {
   const keyA = Buffer.alloc(32, 7);
   const keyB = Buffer.alloc(32, 8);
-  const terms = createCloudMemoryRecallTerms('Hello hello, memory recall! Kampala café 123', keyA);
+  const phrase = 'Hello hello, memory recall! Kampala café 123';
+  const terms = createCloudMemoryRecallTerms(phrase, keyA);
   assert.equal(terms.length, 6);
   assert.ok(terms.every((term) => /^[a-f0-9]{64}$/.test(term)));
-  assert.notDeepEqual(terms, createCloudMemoryRecallTerms('Hello hello, memory recall! Kampala café 123', keyB));
-  assert.throws(() => createCloudMemoryRecallTerms('one two three', null), /32-byte/);
+  assert.notDeepEqual(terms, createCloudMemoryRecallTerms(phrase, keyB));
+  const legacyTerms = createCloudMemoryRecallTerms(phrase, null);
+  assert.equal(legacyTerms.length, 6);
+  assert.ok(legacyTerms.includes(createHash('sha256').update('hello').digest('hex')));
+  assert.ok(legacyTerms.every((term) => /^[a-f0-9]{64}$/.test(term)));
 });
 
 test('fast recall term generation never stores plaintext query terms', () => {

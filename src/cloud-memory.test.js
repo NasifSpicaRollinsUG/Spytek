@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseCloudMemoryKey, encryptCloudMemoryBytes, decryptCloudMemoryBytes, extractCloudMemoryText,
+  parseCloudMemoryKey, encryptCloudMemoryBytes, decryptCloudMemoryBytes, createCloudMemoryRecallTerms, extractCloudMemoryText,
   createIncomingMessageArchiveRecord, createOutgoingMessageArchiveRecord, resolveCloudMemoryStorageConfig, getCloudMemoryConfigurationStatus, isCloudMemoryQueueAvailable, getCloudMemoryArchiveLimitBytes, TIGRIS_FREE_TIER
 } from './cloud-memory.js';
 
@@ -9,6 +9,15 @@ test('encryption key parser accepts 32-byte hex and base64 keys', () => {
   assert.equal(parseCloudMemoryKey('a'.repeat(64)).length, 32);
   assert.equal(parseCloudMemoryKey(Buffer.alloc(32, 2).toString('base64')).length, 32);
   assert.equal(parseCloudMemoryKey('invalid'), null);
+});
+test('private recall term indexing remains available with or without an HMAC key', () => {
+  const unkeyed = createCloudMemoryRecallTerms('Meeting tomorrow at ten', null);
+  const keyed = createCloudMemoryRecallTerms('Meeting tomorrow at ten', Buffer.alloc(32, 4));
+  assert.equal(unkeyed.length, 4);
+  assert.equal(keyed.length, 4);
+  assert.ok(unkeyed.every((term) => /^[a-f0-9]{64}$/.test(term)));
+  assert.ok(keyed.every((term) => /^[a-f0-9]{64}$/.test(term)));
+  assert.notDeepEqual(unkeyed, keyed);
 });
 test('AES-GCM encryption authenticates and restores archive bytes', () => {
   const key = Buffer.alloc(32, 11);
