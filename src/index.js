@@ -32,6 +32,7 @@ import { processDueSuspensions } from './moderation.js';
 import { processGroupIntelligenceSchedules } from './group-intelligence.js';
 import { isWhatsAppStatusMessage, purgeExpiredStatusUpdates, saveStatusUpdate, updateStatusMute } from './status-intelligence.js';
 import { processStatusInteraction } from './status-interactions.js';
+import { createStatusAudienceTracker } from './status-audience.js';
 
 const makeWASocket =
   typeof baileys.default === 'function'
@@ -67,6 +68,7 @@ const isValidPairingPhoneNumber = /^[0-9]{7,15}$/.test(phoneNumber);
 // Never enable verbose protocol logging: Signal session objects can contain cryptographic state.
 const logger = pino({ level: 'warn' });
 const outgoingMessageCache = createOutgoingMessageCache({ ttlMs: 24 * 60 * 60 * 1000, maxEntries: 1000 });
+const statusAudienceTracker = createStatusAudienceTracker({ resolveAudience: baileys.resolveStatusAudience });
 
 // Prefer the exact private-chat JID observed from the verified owner. This
 // keeps scheduled owner notifications on the same LID/PN addressing mode.
@@ -536,6 +538,53 @@ async function startWhatsApp() {
 
     sock = currentSock;
 
+    // WhatsApp Status audience data is captured from the linked account's own
+    // synced settings and contact events. It is never reconstructed from groups.
+    statusAudienceTracker.reset();
+    currentSock.ev.on('settings.update', (event) => {
+      if (sock !== currentSock || event?.setting !== 'statusPrivacy') return;
+      const accepted = statusAudienceTracker.recordPrivacy(event.value);
+      const diagnostics = statusAudienceTracker.getDiagnostics();
+      console.info('Status privacy snapshot received:', {
+        accepted,
+        contactsComplete: diagnostics.contactsComplete,
+        contactCount: diagnostics.contactCount
+      });
+    });
+    currentSock.ev.on('contacts.upsert', (items) => {
+      if (sock !== currentSock) return;
+      statusAudienceTracker.recordContacts(items);
+      statusAudienceTracker.invalidate('contacts_changed_since_sync');
+    });
+    currentSock.ev.on('contacts.update', (items) => {
+      if (sock !== currentSock) return;
+      statusAudienceTracker.recordContacts(items);
+      statusAudienceTracker.invalidate('contacts_changed_since_sync');
+    });
+    currentSock.ev.on('messaging-history.set', ({ contacts = [], lidPnMappings = [] } = {}) => {
+      if (sock !== currentSock) return;
+      if (Array.isArray(contacts)) statusAudienceTracker.recordContacts(contacts);
+      if (Array.isArray(lidPnMappings)) {
+        for (const mapping of lidPnMappings) statusAudienceTracker.recordMapping(mapping);
+      }
+      statusAudienceTracker.invalidate('history_contact_snapshot_changed');
+    });
+    currentSock.ev.on('lid-mapping.update', (mapping) => {
+      if (sock !== currentSock) return;
+      if (statusAudienceTracker.recordMapping(mapping)) {
+        statusAudienceTracker.invalidate('lid_mapping_changed_since_sync');
+      }
+    });
+    currentSock.ev.on('contacts.lid-change', () => {
+      if (sock === currentSock) statusAudienceTracker.invalidate('contact_lid_mapping_changed');
+    });
+    currentSock.ev.on('contacts.number-change', () => {
+      if (sock === currentSock) statusAudienceTracker.invalidate('contact_number_changed');
+    });
+    currentSock.ev.on('contacts.sync-request', () => {
+      if (sock === currentSock) statusAudienceTracker.invalidate('contacts_sync_requested');
+    });
+
     currentSock.ev.on('creds.update', saveCreds);
 
     currentSock.ev.on('connection.update', async (update) => {
@@ -582,12 +631,11 @@ async function startWhatsApp() {
         console.log('Spytek WhatsApp connection: OPEN');
         void currentSock.sendPresenceUpdate('available').catch((error) => console.warn('WhatsApp online presence update failed:', error.message));
         void recordSpiTechEvent({ eventType: 'connection_changed', scope: 'system', outcome: 'connected', component: 'whatsapp' });
-        void processFeatureAwarenessAnnouncements(currentSock).then((result) => {
-          if (result.sent) console.info('Spytek feature awareness: sent ' + result.sent + ' release announcement(s).');
-        }).catch((error) => console.warn('Feature-awareness announcement cycle failed:', error.message));
+        // Private release alerts were retired; feature details remain on-demand via !updates.
       }
 
       if (connection === 'close') {
+        statusAudienceTracker.reset();
         isConnected = false;
         sock = null;
         clearIdleTimers();
