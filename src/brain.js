@@ -922,7 +922,7 @@ export async function generateFeatureAwarenessMessage({ conversationId = '', mod
     temperature: 0.55,
     promptBudget: 'conversation'
   });
-  const answer = String(raw || '').trim().replace(/^["“]|["”]$/g, '').trim();
+  const answer = String(raw || '').trim().replace(/^["“]|["”]$/g, '').replace(/\s*\r?\n\s*/g, ' ').trim();
   if (!answer) return null;
   if (taskMode === 'announcement') {
     if (answer.length > 220 || !/Use ["']?!updates["']? to learn how it works\.?$/i.test(answer)) return null;
