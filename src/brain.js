@@ -990,7 +990,7 @@ async function askAIProviders(groupId, style, profile, mood, proactive, customIn
   };
 
   // Keep group turns on the same Groq-primary, Gemini-fallback policy.
-  const mode = 'auto';
+  const mode = getAIProviderMode();
 
   if (mode !== 'gemini' && process.env.GROQ_API_KEY) {
     const groqModel = resolveGroqModel(process.env.GROQ_MODEL);
