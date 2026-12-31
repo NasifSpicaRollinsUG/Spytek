@@ -110,64 +110,8 @@ export async function getFeatureUpdatesReply({ conversationId, mode = 'explain' 
   });
 }
 
-let announcementCycle = null;
-
-async function runAnnouncementCycle(sock, { now, activeWithinMs }) {
-  if (!sock || typeof sock.sendMessage !== 'function') return { sent: 0, skipped: 0 };
-  const settings = await getBotSettings();
-  const users = Array.isArray(settings.featureAwarenessUsers) ? settings.featureAwarenessUsers : [];
-  if (settings.featureAnnouncementsEnabled === false) return { sent: 0, skipped: users.length };
-  const eligible = users.filter((user) => {
-    const jid = normalizeJid(user?.jid);
-    return jid && !user.optedOut && user.announcedReleaseId !== FEATURE_AWARENESS_RELEASE_ID &&
-      Number.isFinite(Number(user.lastSeenAt)) && now - Number(user.lastSeenAt) <= activeWithinMs;
-  });
-  if (!eligible.length) return { sent: 0, skipped: users.length };
-  // Deliver the short release alert separately to each eligible private chat.
-  // Detailed capability information remains available only when that user asks !updates.
-  const batch = eligible.slice(0, 25);
-  const announcement = await generateFeatureAwarenessMessage({
-    conversationId: 'release-announcement',
-    mode: 'announcement',
-    capabilityContext: formatVerifiedFeatureContext()
-  });
-  if (!announcement) return { sent: 0, skipped: eligible.length };
-  let sent = 0;
-  let skipped = users.length - batch.length;
-  for (const user of batch) {
-    const jid = normalizeJid(user?.jid);
-    const latest = await getBotSettings();
-    if (latest.featureAnnouncementsEnabled === false) {
-      skipped += batch.length - sent - skipped;
-      break;
-    }
-    const current = (latest.featureAwarenessUsers || []).find((item) => normalizeJid(item?.jid) === jid);
-    if (!current || current.optedOut || current.announcedReleaseId === FEATURE_AWARENESS_RELEASE_ID) {
-      skipped += 1;
-      continue;
-    }
-    try {
-      await sock.sendMessage(jid, { text: announcement });
-      await updateBotSettings((current) => ({
-        ...current,
-        featureAwarenessUsers: (current.featureAwarenessUsers || []).map((item) =>
-          normalizeJid(item?.jid) === jid ? { ...item, announcedReleaseId: FEATURE_AWARENESS_RELEASE_ID } : item
-        )
-      }));
-      sent += 1;
-    } catch (error) {
-      console.warn('Feature-awareness announcement delivery failed:', error.message);
-      skipped += 1;
-    }
-  }
-  return { sent, skipped };
-}
-
-export function processFeatureAwarenessAnnouncements(sock, options = {}) {
-  if (announcementCycle) return announcementCycle;
-  const now = Number(options.now) || Date.now();
-  const activeWithinMs = Number(options.activeWithinMs) || 90 * 24 * 60 * 60 * 1000;
-  announcementCycle = runAnnouncementCycle(sock, { now, activeWithinMs })
-    .finally(() => { announcementCycle = null; });
-  return announcementCycle;
+// Release notifications are now reserved for Abbie's WhatsApp Status publisher.
+// Never send automatic feature-alert messages into private conversations.
+export function processFeatureAwarenessAnnouncements() {
+  return Promise.resolve({ sent: 0, skipped: 0, delivery: 'status-only' });
 }
