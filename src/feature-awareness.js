@@ -88,28 +88,31 @@ export async function getFeatureUpdatesReply({ conversationId, mode = 'explain' 
   });
 }
 
-export async function processFeatureAwarenessAnnouncements(sock, { now = Date.now(), activeWithinMs = 90 * 24 * 60 * 60 * 1000 } = {}) {
+let announcementCycle = null;
+
+async function runAnnouncementCycle(sock, { now, activeWithinMs }) {
   if (!sock || typeof sock.sendMessage !== 'function') return { sent: 0, skipped: 0 };
   const settings = await getBotSettings();
   const users = Array.isArray(settings.featureAwarenessUsers) ? settings.featureAwarenessUsers : [];
-  let sent = 0;
-  let skipped = 0;
-  for (const user of users) {
+  const eligible = users.filter((user) => {
     const jid = normalizeJid(user?.jid);
-    if (!jid || user.optedOut || user.announcedReleaseId === FEATURE_AWARENESS_RELEASE_ID ||
-        !Number.isFinite(Number(user.lastSeenAt)) || now - Number(user.lastSeenAt) > activeWithinMs) {
-      skipped += 1;
-      continue;
-    }
-    const announcement = await generateFeatureAwarenessMessage({
-      conversationId: jid,
-      mode: 'announcement',
-      capabilityContext: formatVerifiedFeatureContext()
-    });
-    if (!announcement) {
-      skipped += 1;
-      continue;
-    }
+    return jid && !user.optedOut && user.announcedReleaseId !== FEATURE_AWARENESS_RELEASE_ID &&
+      Number.isFinite(Number(user.lastSeenAt)) && now - Number(user.lastSeenAt) <= activeWithinMs;
+  });
+  if (!eligible.length) return { sent: 0, skipped: users.length };
+  // Generate one evidence-based announcement, then deliver that same verified
+  // release message to each eligible user. Never generate per-user private content
+  // for a broadcast or include one user's profile in another user's message.
+  const announcement = await generateFeatureAwarenessMessage({
+    conversationId: 'release-announcement',
+    mode: 'announcement',
+    capabilityContext: formatVerifiedFeatureContext()
+  });
+  if (!announcement) return { sent: 0, skipped: eligible.length };
+  let sent = 0;
+  let skipped = users.length - eligible.length;
+  for (const user of eligible) {
+    const jid = normalizeJid(user?.jid);
     try {
       await sock.sendMessage(jid, { text: announcement });
       await updateBotSettings((current) => ({
@@ -125,4 +128,13 @@ export async function processFeatureAwarenessAnnouncements(sock, { now = Date.no
     }
   }
   return { sent, skipped };
+}
+
+export function processFeatureAwarenessAnnouncements(sock, options = {}) {
+  if (announcementCycle) return announcementCycle;
+  const now = Number(options.now) || Date.now();
+  const activeWithinMs = Number(options.activeWithinMs) || 90 * 24 * 60 * 60 * 1000;
+  announcementCycle = runAnnouncementCycle(sock, { now, activeWithinMs })
+    .finally(() => { announcementCycle = null; });
+  return announcementCycle;
 }
