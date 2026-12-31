@@ -71,7 +71,6 @@ import { MINE_FIRST_GREETING, getMineConversationKey, getMineTestConversationKey
 import { parseMineNameChange, extractMinePreference, mergeMinePreferenceProfile, formatMinePreferenceContext, normalizeMinePreferences, parseMineEmojiPreference, normalizeMineReply } from './mine-personalization.js';
 import { startMinePairing, advanceMinePairing, getMinePairingPrompt, formatMinePairingStorage } from './mine-pairing.js';
 import { isMineContact, activateMineOnInbound, optInMine, optOutMine, enableMineTestMode, disableMineTestMode, isMineTestModeActive } from './mine-experience.js';
-import { classifyMineMood } from './mine-appreciation.js';
 import { classifyGroupConversationControl, selectGroupSleepController, isConfiguredGroupOwner, withGroupConversationSilence } from './group-conversation-policy.js';
 import { runWithMineArchiveContext } from './mine-archive-context.js';
 import { sendReplyByMode, withReplyMode, resolveReplyMode, withComposingPresence, withResearchProgress } from './reply.js';
@@ -819,19 +818,6 @@ async function handleMessageInternal(sock, message) {
       const mineExperience = mineSettings.mineExperience || {};
       const mineDisplayName = String(mineExperience.displayName || '').trim();
       const mineChatPreferences = formatMinePreferenceContext(mineExperience);
-
-      const detectedMood = classifyMineMood(mineText);
-      if (detectedMood) {
-        const moodUpdatedAt = new Date().toISOString();
-        await updateBotSettings((current) => ({
-          ...current,
-          mineExperience: {
-            ...(current.mineExperience || {}),
-            mood: detectedMood,
-            moodUpdatedAt
-          }
-        }));
-      }
 
       try {
         const answer = await withComposingPresence(sock, replyJid, () => thinkPrivate(getMineConversationKey(replyJid), mineText, {
