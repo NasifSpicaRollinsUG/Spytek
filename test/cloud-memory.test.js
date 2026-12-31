@@ -20,7 +20,6 @@ test('Tigris config uses the supplied S3 endpoint and auto region by default', (
 
 test('Tigris config accepts a custom HTTPS endpoint and signing region', () => {
   const config = resolveCloudMemoryStorageConfig({
-    CLOUD_MEMORY_ENCRYPTION_KEY: encryptionKey,
     CLOUD_MEMORY_S3_ACCESS_KEY_ID: 'access-id',
     CLOUD_MEMORY_S3_SECRET_ACCESS_KEY: 'secret-value',
     CLOUD_MEMORY_S3_BUCKET: 'spi-tech-cloud-memory',
