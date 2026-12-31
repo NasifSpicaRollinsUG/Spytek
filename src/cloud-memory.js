@@ -39,7 +39,8 @@ function timestamp(value) {
 }
 export function createIncomingMessageArchiveRecord(message = {}) {
   const remote = String(message.key?.remoteJid || '');
-  if (!remote || remote.endsWith('@broadcast')) return null;
+  if (!remote || remote.endsWith('@broadcast') || message.statusKind || message.isGroupStatus === true
+    || message.message?.groupStatusMessageV2) return null;
   const content = unwrap(message);
   const context = content.extendedTextMessage?.contextInfo || content.imageMessage?.contextInfo || content.videoMessage?.contextInfo || {};
   return {
