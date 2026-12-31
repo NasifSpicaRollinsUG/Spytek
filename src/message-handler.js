@@ -151,7 +151,7 @@ async function getCloudArchiveContext(conversationId, question, senderId = null,
         + (record.text || '[' + record.messageType + ']').slice(0, 700);
     });
     const instruction = request.mode === 'chronological'
-      ? 'These records are retrieved from the encrypted historical archive and are ordered by their original message timestamps. Use the exact timestamp shown; do not infer or invent missing times.'
+      ? 'These records are retrieved from the historical archive and are ordered by their original message timestamps. Use the exact timestamp shown; do not infer or invent missing times.'
       : groupContext
         ? 'These are a small, budget-limited sample of relevant group-history excerpts, not the complete group archive. Reconstruct only what the excerpts support, connect them to the current discussion, and state uncertainty when context is incomplete.'
         : 'These are relevant historical archive excerpts. Use only what they support; do not invent missing details.';
