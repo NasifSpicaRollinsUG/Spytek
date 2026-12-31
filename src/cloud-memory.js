@@ -255,7 +255,7 @@ async function ensureRecall(p) {
 }
 export function createCloudMemoryRecallTerms(value, key = parseCloudMemoryKey()) {
   if (!key || key.length !== 32) throw new Error('A 32-byte cloud memory encryption key is required for private recall indexing.');
-  return [...new Set(String(value || '').toLowerCase().match(/[\\p{L}\\p{N}]{2,}/gu) || [])]
+  return [...new Set(String(value || '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])]
     .slice(0, 80)
     .map((term) => mac(key, term, 'hex'));
 }
