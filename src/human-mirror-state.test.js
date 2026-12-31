@@ -5,6 +5,7 @@ import {
   createEmptyHumanMirrorSelfModel,
   mergeHumanMirrorSelfModelUpdate,
   normalizeHumanMirrorSelfModel,
+  normalizeHumanMirrorRecord,
   formatHumanMirrorSelfModelContext,
   mergeHumanMirrorUpdate,
   normalizeHumanMirrorState,
@@ -241,4 +242,57 @@ test('Abbie everyday conversational state is reasoned, evidence-backed, temporar
   assert.equal(expired.everydayState, null);
   const cleared = mergeHumanMirrorSelfModelUpdate(model, { everydayState: null }, now + 1000);
   assert.equal(cleared.everydayState, null);
+});
+
+test('personalization keeps inferred hypotheses separate from facts and expires temporary context', () => {
+  const now = Date.now();
+  const state = mergeHumanMirrorUpdate(createEmptyHumanMirrorState(), {
+    observations: [
+      { category: 'preference', value: 'prefers concise explanations', evidence: 'explicit', confidence: 0.98 }
+    ],
+    hypotheses: [
+      { category: 'interest', value: 'may enjoy practical examples', evidenceBasis: 'repeated follow-up questions about examples', confidence: 0.62 },
+      { category: 'interest', value: 'likes medical details', evidenceBasis: 'sensitive content', confidence: 0.7 },
+      { category: 'interest', value: 'may like music', evidenceBasis: 'weak single signal', confidence: 0.2 }
+    ],
+    goals: [
+      { value: 'learn JavaScript', status: 'active', evidence: 'explicit', confidence: 0.98 },
+      { value: 'maybe become a pilot', status: 'active', evidence: 'inferred', confidence: 0.99 }
+    ],
+    situationalContext: [
+      { topic: 'current project', detail: 'building a small website', evidence: 'explicit', confidence: 0.96 }
+    ]
+  }, now);
+  assert.equal(state.observations.length, 1);
+  assert.equal(state.hypotheses.length, 1);
+  assert.equal(state.hypotheses[0].confidence, 0.62);
+  assert.equal(state.goals.length, 1);
+  assert.equal(state.goals[0].status, 'active');
+  assert.equal(state.situationalContext.length, 1);
+  const formatted = formatHumanMirrorContext(state);
+  assert.match(formatted, /tentative interest: may enjoy practical examples/i);
+  assert.match(formatted, /active goal: learn JavaScript/i);
+  assert.match(formatted, /current project: building a small website/i);
+  assert.match(formatted, /not facts/i);
+  const expired = normalizeHumanMirrorState({
+    ...state,
+    hypotheses: [{ ...state.hypotheses[0], observedAt: now - 31 * 86400000, expiresAt: now - 86400000 }],
+    situationalContext: [{ ...state.situationalContext[0], observedAt: now - 31 * 86400000, expiresAt: now - 86400000 }]
+  });
+  assert.equal(expired.hypotheses.length, 0);
+  assert.equal(expired.situationalContext.length, 0);
+});
+
+test('self-model storage selects the correct schema for Abbie and Mine independently', () => {
+  const mine = normalizeHumanMirrorRecord('self:mine:global', {
+    interests: [{ topic: 'systems design', reason: 'independent exploration', evidenceBasis: 'reasoned analysis', sourceType: 'reasoned', confidence: 0.84 }]
+  });
+  const abbie = normalizeHumanMirrorRecord('self:global', {
+    interests: [{ topic: 'language learning', reason: 'independent exploration', evidenceBasis: 'reasoned analysis', sourceType: 'reasoned', confidence: 0.82 }]
+  });
+  assert.equal(mine.interests[0].topic, 'systems design');
+  assert.equal(abbie.interests[0].topic, 'language learning');
+  assert.equal(mine.observations, undefined);
+  assert.match(formatHumanMirrorSelfModelContext(mine, 'Mine'), /Mine perspective/);
+  assert.match(formatHumanMirrorSelfModelContext(abbie, 'Abbie'), /Abbie perspective/);
 });
