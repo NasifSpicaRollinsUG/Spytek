@@ -3,11 +3,9 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { resolveCloudMemoryStorageConfig, createCloudMemoryRecallTerms } from '../src/cloud-memory.js';
 
-const encryptionKey = 'a'.repeat(64);
 
 test('Tigris config uses the supplied S3 endpoint and auto region by default', () => {
   const config = resolveCloudMemoryStorageConfig({
-    CLOUD_MEMORY_ENCRYPTION_KEY: encryptionKey,
     CLOUD_MEMORY_S3_ACCESS_KEY_ID: 'access-id',
     CLOUD_MEMORY_S3_SECRET_ACCESS_KEY: 'secret-value',
     CLOUD_MEMORY_S3_BUCKET: 'spi-tech-cloud-memory'
@@ -17,7 +15,7 @@ test('Tigris config uses the supplied S3 endpoint and auto region by default', (
   assert.equal(config.region, 'auto');
   assert.equal(config.bucket, 'spi-tech-cloud-memory');
   assert.equal(config.prefix, 'spi-tech-memory-tigris');
-  assert.equal(config.key.length, 32);
+  assert.equal(Object.hasOwn(config, 'key'), false);
 });
 
 test('Tigris config accepts a custom HTTPS endpoint and signing region', () => {
