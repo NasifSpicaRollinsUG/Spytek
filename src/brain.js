@@ -908,7 +908,7 @@ export function normalizeFeatureAnnouncement(value) {
     .trim();
   if (!answer) return null;
   const callToAction = 'Use "!updates" to learn how it works.';
-  answer = answer.replace(/\s*use\s+[\"'\x60]?!?updates[\"'\x60]?\s+to\s+learn\s+how\s+it\s+works\.?\s*$/i, '').trim();
+  answer = answer.replace(/\s*use\s+["'\x60]?!?updates["'\x60]?\s+to\s+learn\s+how\s+it\s+works[.!?]*["'\x60]?\s*$/i, '').trim();
   const contentLimit = 220 - callToAction.length - 1;
   if (answer.length > contentLimit) answer = answer.slice(0, contentLimit).replace(/\s+\S*$/, '').trim();
   return answer ? answer + ' ' + callToAction : null;
