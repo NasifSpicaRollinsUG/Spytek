@@ -127,7 +127,7 @@ async function generateDecision({ scope, groupName = '', summary = null }) {
     'Choose the format yourself for each worthwhile post: status_text when the idea is strongest in words; status_image only when an original visual materially improves it and an approved no-cost image source is available. Never force a rotation or choose an image merely for variety. Prefer none when neither format adds value.',
     'A maximum of two Status posts may be published per Kampala calendar day. This is a ceiling, never a posting target. Zero or one post is completely acceptable.',
     'For image actions, provide a visual prompt only; do not include text that makes unsupported factual claims. Do not rely on a paid image-generation service.',
-    'Never publish unless the owner has explicitly authorised the publisher and the exact current WhatsApp Status audience has been resolved from synced privacy settings. Never derive viewers from group membership.'
+    'Never publish unless the owner has explicitly authorised the publisher and the exact current WhatsApp Status audience has been resolved from synced privacy settings. Never derive viewers from group membership.',
     'Return exactly one JSON object: {"action":"none|group_text|group_image|group_audio|status_text|status_image","text":"...","prompt":"..."}.'
   ].join('\n');
   const userPrompt = JSON.stringify({
