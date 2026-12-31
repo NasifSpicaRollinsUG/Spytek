@@ -38,6 +38,8 @@ import {
   clearHumanMirrorState
 } from './store.js';
 
+import { getFeatureUpdatesReply, trackFeatureAwarenessUser, setFeatureAwarenessOptOut } from './feature-awareness.js';
+
 import {
   think,
   thinkPrivate,
@@ -89,7 +91,7 @@ import { learnExplicitMemberFacts, recordMemberCommunicationSample, getMemberSoc
 
 const prefix = process.env.BOT_PREFIX || '!';
 const personalizationResetConfirmations = createMemoryResetConfirmations();
-const GIRLFRIEND_QUICK_GUIDE = 'Chat naturally, ask me about Spica, type !guide for help, or say “show my personalization” to review what I have learned. Say “forget my personalization” to clear it after confirmation. You can pause me anytime with !mine off.';
+const GIRLFRIEND_QUICK_GUIDE = 'Chat naturally, ask me about Spica, type !guide for help, or use !updates to learn about Spytek improvements. Say “show my personalization” to review what I have learned. Say “forget my personalization” to clear it after confirmation. You can pause me anytime with !mine off.';
 
 // Privacy-safe diagnostics: log JID types only, never phone numbers or raw identifiers.
 const jidKind = (value) => {
@@ -507,6 +509,19 @@ async function handleMessageInternal(sock, message) {
     // different Signal session and leave the recipient with "Waiting for this
     // message". Never rewrite an incoming LID to its PN alias for replies.
     const replyJid = getPrivateReplyJid(message) || remoteJid;
+    void trackFeatureAwarenessUser(replyJid).catch((error) => console.warn('Feature-awareness user tracking failed:', error.message));
+    const updatesCommand = privateText.match(/^!updates(?:\s+(on|off))?\s*$/i);
+    if (updatesCommand) {
+      const action = String(updatesCommand[1] || '').toLowerCase();
+      if (action === 'off' || action === 'on') {
+        await setFeatureAwarenessOptOut(replyJid, action === 'off');
+        await sock.sendMessage(replyJid, { text: action === 'off' ? 'Feature announcements are paused. You can still use !updates whenever you want.' : 'Feature announcements are enabled again.' });
+        return;
+      }
+      const answer = await getFeatureUpdatesReply({ conversationId: replyJid, mode: 'explain' });
+      await sock.sendMessage(replyJid, { text: answer || 'I cannot verify the current feature details right now. Please try !updates again shortly.' });
+      return;
+    }
     if (await handleOwnerPhoneApproval(sock, message, { text: privateText, isAuthenticatedOwner })) return;
 
     // Only the verified owner may enter Mine's isolated test session.
@@ -1570,6 +1585,11 @@ async function handleMessageInternal(sock, message) {
     const command = (rawCommand || '').toLowerCase();
     const target = mentionedJids[0] || (command === 'unban' ? phoneNumberToJid(args[0]) : null);
 
+    if (command === 'updates') {
+      const answer = await getFeatureUpdatesReply({ conversationId: remoteJid, mode: 'explain' });
+      return sock.sendMessage(remoteJid, { text: answer || 'I cannot verify the current feature details right now. Please try !updates again shortly.' });
+    }
+
     if (command === 'personalization') {
       const action = (args[0] || 'show').toLowerCase();
       const scopeKey = deriveHumanMirrorScopeKey({ conversationId: remoteJid, participantId: senderIdentity || sender, scope: 'group' });
@@ -1610,6 +1630,7 @@ async function handleMessageInternal(sock, message) {
           `Commands:\n` +
           `${prefix}help\n` +
           `${prefix}about (what I do here)\n` +
+          `${prefix}updates (learn about current improvements)\n` +
           `${prefix}personalization show|clear|confirm|cancel (your private profile for this group)\n` +
           `${prefix}wake (any member can wake Spi_tech for the whole group)\n` +
           `${prefix}sleep (top active non-admin participant only)\n` +
