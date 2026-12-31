@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 import { addVaultRecord, listVaultRecords, copyVaultRecordsToMinePersonalArchive, listMinePersonalArchiveRecords, removeVaultRecord, closePersonalVaultPool } from '../src/personal-vault.js';
-import { queueCloudMemoryMessage } from '../src/cloud-memory.js';
+import { queueCloudMemoryMessage, closeCloudMemoryPool } from '../src/cloud-memory.js';
 import { createEmptyHumanMirrorState, hashHumanMirrorScope, mergeHumanMirrorUpdate } from '../src/human-mirror-state.js';
 
 if (!process.env.DATABASE_URL) {
@@ -188,5 +188,5 @@ try {
   }
   await verificationPool.query('DELETE FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1', [humanMirrorScopeHash]).catch(() => {});
   await storeA.resetGroupData(groupId);
-  await Promise.all([storeA.closeStore(), storeB.closeStore(), closePersonalVaultPool(), verificationPool.end()]);
+  await Promise.all([storeA.closeStore(), storeB.closeStore(), closePersonalVaultPool(), closeCloudMemoryPool(), verificationPool.end()]);
 }
