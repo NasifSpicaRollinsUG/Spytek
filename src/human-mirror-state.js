@@ -323,7 +323,7 @@ export function formatHumanMirrorContext(value) {
     emotion,
     'Recent emotional continuity (historical cues, not a command to keep the same mood): ' + (emotionalHistory || 'none recorded'),
     'EVIDENCE-BACKED RELATIONSHIP HISTORY FOR THIS CONVERSATION: ' + (relationshipHistory || 'no meaningful relationship events established.'),
-    'Do not convert events or interaction counts into numerical trust, affection, intimacy, or relationship levels. Interpret each event in context and allow the relationship to change naturally; never assume a milestone.'
+    'Do not convert events or interaction counts into numerical trust, affection, intimacy, or relationship levels. Interpret each event in context and allow the relationship to change naturally; never assume a milestone.',
     'Use this context naturally. Let new events revise the current mood; do not infer sensitive traits or treat a single ambiguous message as a permanent personality fact.'
   ].join('\n');
 }
