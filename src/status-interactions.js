@@ -202,8 +202,6 @@ export async function processStatusInteraction(sock, message) {
     }
 
     const outcome = { action: decision.action };
-    const authorIds = [record.authorId, record.messageKey.participantAlt, record.messageKey.participantPn, record.messageKey.senderPn].filter(Boolean);
-    const latestSettings = await getBotSettings();
     const quotedStatus = buildQuotedStatusMessage(record);
     const replyAllowed = record.kind === 'personal'
       && Boolean(quotedStatus)
@@ -232,8 +230,10 @@ export async function processStatusInteraction(sock, message) {
 
     if (wantsReply && decision.reply && replyAllowed) {
       try {
+        console.info('Status private quoted reply attempt:', JSON.stringify({ statusId: recordId, quoteAvailable: true }));
         await sock.sendMessage(record.authorId, { text: decision.reply }, { quoted: quotedStatus });
         outcome.replySentAt = Date.now();
+        outcome.replySent = true;
         sent = true;
       } catch (error) {
         outcome.replyError = String(error?.message || 'private reply failed').slice(0, 180);
