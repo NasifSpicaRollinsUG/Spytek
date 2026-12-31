@@ -134,6 +134,10 @@ async function runAnnouncementCycle(sock, { now, activeWithinMs }) {
   for (const user of batch) {
     const jid = normalizeJid(user?.jid);
     const latest = await getBotSettings();
+    if (latest.featureAnnouncementsEnabled === false) {
+      skipped += batch.length - sent - skipped;
+      break;
+    }
     const current = (latest.featureAwarenessUsers || []).find((item) => normalizeJid(item?.jid) === jid);
     if (!current || current.optedOut || current.announcedReleaseId === FEATURE_AWARENESS_RELEASE_ID) {
       skipped += 1;
