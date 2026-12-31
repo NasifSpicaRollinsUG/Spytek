@@ -39,6 +39,7 @@ let storeTableReady = null;
 // from Neon. Transactional reads always bypass this cache.
 let storeCacheRaw = null;
 let storeCacheAt = 0;
+let storeCacheVersion = null;
 let storeCacheLoad = null;
 let storeCacheGeneration = 0;
 const STORE_CACHE_TTL_MS = 5000;
@@ -106,7 +107,17 @@ async function readStore() {
     const inTransaction = transaction?.pool === pool;
     const now = Date.now();
     if (!inTransaction && storeCacheRaw && now - storeCacheAt < STORE_CACHE_TTL_MS) {
-      return normalizePersistentStore(JSON.parse(storeCacheRaw));
+      // Check only the tiny row version before serving the cached JSONB
+      // document. Other Render instances can commit while this process's
+      // five-second cache is still warm.
+      const versionResult = await queryStore(pool, 'SELECT updated_at::text AS version FROM public.spi_tech_store WHERE id = $1', ['main']);
+      const currentVersion = versionResult.rows[0]?.version ?? null;
+      if (currentVersion === storeCacheVersion) {
+        return normalizePersistentStore(JSON.parse(storeCacheRaw));
+      }
+      storeCacheRaw = null;
+      storeCacheAt = 0;
+      storeCacheVersion = currentVersion;
     }
 
     // Coalesce simultaneous cache misses. Transactional reads must use their
@@ -114,33 +125,34 @@ async function readStore() {
     if (!inTransaction && storeCacheLoad) {
       const pending = storeCacheLoad;
       const generationAtWait = storeCacheGeneration;
-      const parsed = await pending;
+      const loaded = await pending;
       // A write may commit while this reader is waiting for the shared load.
       // Do not return that pre-commit snapshot after the cache was invalidated.
       if (generationAtWait !== storeCacheGeneration) {
         if (storeCacheLoad === pending) storeCacheLoad = null;
         return readStore();
       }
-      return normalizePersistentStore(parsed);
+      return normalizePersistentStore(loaded.value);
     }
 
     const generation = storeCacheGeneration;
     const load = (async () => {
       const queryStarted = performance.now();
-      const result = await queryStore(pool, 'SELECT value FROM public.spi_tech_store WHERE id = $1', ['main']);
+      const result = await queryStore(pool, 'SELECT value, updated_at::text AS version FROM public.spi_tech_store WHERE id = $1', ['main']);
       const queryMs = performance.now() - queryStarted;
       if (queryMs > 250) console.warn(`Spi_tech timing: database store read took ${queryMs.toFixed(0)}ms.`);
-      return result.rows[0]?.value || emptyStore();
+      return { value: result.rows[0]?.value || emptyStore(), version: result.rows[0]?.version ?? null };
     })();
 
     if (!inTransaction) storeCacheLoad = load;
     try {
-      const parsed = await load;
+      const loaded = await load;
       if (!inTransaction && generation === storeCacheGeneration) {
-        storeCacheRaw = JSON.stringify(parsed);
+        storeCacheRaw = JSON.stringify(loaded.value);
+        storeCacheVersion = loaded.version;
         storeCacheAt = Date.now();
       }
-      return normalizePersistentStore(parsed);
+      return normalizePersistentStore(loaded.value);
     } finally {
       if (!inTransaction && storeCacheLoad === load) storeCacheLoad = null;
     }
@@ -166,6 +178,7 @@ async function writeStore(data) {
     else {
       storeCacheGeneration += 1;
       storeCacheRaw = serialized;
+      storeCacheVersion = null;
       storeCacheAt = Date.now();
     }
     const queryMs = performance.now() - queryStarted;
