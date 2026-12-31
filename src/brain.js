@@ -1505,7 +1505,7 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     const humanMirrorState = humanMirrorScopeKey
       ? await getHumanMirrorState(humanMirrorScopeKey).catch((error) => { console.warn('Human Mirror private state unavailable:', error.message); return null; })
       : null;
-    const selfModelScopeKey = isMine ? 'self:mine:global' : 'self:global';
+    const selfModelScopeKey = isMine ? (testMode ? 'self:mine:test' : 'self:mine:global') : 'self:global';
     const humanMirrorSelfModel = await getHumanMirrorState(selfModelScopeKey).catch((error) => { console.warn('Human Mirror self-model unavailable:', error.message); return null; });
     const humanMirrorContext = formatHumanMirrorContext(humanMirrorState || createEmptyHumanMirrorState());
     const humanMirrorSelfContext = formatHumanMirrorSelfModelContext(humanMirrorSelfModel || createEmptyHumanMirrorSelfModel(), isMine ? 'Mine' : 'Abbie');
