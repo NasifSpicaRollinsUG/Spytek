@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 import { addVaultRecord, listVaultRecords, copyVaultRecordsToMinePersonalArchive, listMinePersonalArchiveRecords, removeVaultRecord, closePersonalVaultPool } from '../src/personal-vault.js';
+import { queueCloudMemoryMessage } from '../src/cloud-memory.js';
 import { createEmptyHumanMirrorState, hashHumanMirrorScope, mergeHumanMirrorUpdate } from '../src/human-mirror-state.js';
 
 if (!process.env.DATABASE_URL) {
@@ -36,6 +37,17 @@ await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_mine_pe
   auth_tag bytea NOT NULL, copied_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (source_vault, source_record_id)
 )`);
+await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_pending (
+  id text PRIMARY KEY, scope text NOT NULL CHECK (scope IN ('group','private')),
+  conversation_hash text NOT NULL, message_at timestamptz NOT NULL, ciphertext bytea NOT NULL,
+  size_bytes bigint NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'pending'
+  CHECK (status IN ('pending','claimed')), claimed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now()
+)`);
+await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_recall (
+  id text PRIMARY KEY, scope text NOT NULL CHECK (scope IN ('group','private')),
+  conversation_hash text NOT NULL, message_at timestamptz NOT NULL,
+  terms text[] NOT NULL DEFAULT '{}', ciphertext bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+)`);
 const [storeA, storeB] = await Promise.all([
   import(`../src/store.js?store-instance=a-${suffix}`),
   import(`../src/store.js?store-instance=b-${suffix}`)
@@ -47,6 +59,7 @@ const humanMirrorScope = `private:human-mirror-concurrency-${suffix}`;
 const humanMirrorScopeHash = hashHumanMirrorScope(humanMirrorScope, process.env.DATABASE_URL);
 let archiveId = null;
 let vaultRecordId = null;
+let cloudMemoryId = null;
 
 try {
   await storeA.resetGroupData(groupId);
@@ -133,6 +146,25 @@ try {
   assert.equal(afterDelete.some((item) => item.id === archiveId), false);
   console.log('PostgreSQL Mine archive deletion check passed.');
 
+  const cloudConversationId = 'private:cloud-memory-concurrency-' + suffix;
+  const cloudRecord = {
+    scope: 'private', conversationId: cloudConversationId, direction: 'incoming',
+    senderId: 'sender-test', senderName: 'Test', messageId: 'cloud-' + suffix,
+    timestamp: new Date().toISOString(), text: 'plaintext cloud memory integration test',
+    messageType: 'text'
+  };
+  assert.equal(await queueCloudMemoryMessage(cloudRecord), true);
+  const cloudStored = await verificationPool.query(
+    'SELECT id, payload::text AS payload FROM public.spi_tech_cloud_memory_pending WHERE conversation_hash = $1',
+    [createHash('sha256').update(cloudConversationId.toLowerCase()).digest('hex')]
+  );
+  assert.equal(cloudStored.rowCount, 1);
+  cloudMemoryId = cloudStored.rows[0].id;
+  assert.equal(cloudStored.rows[0].payload.includes('plaintext cloud memory integration test'), true);
+  const recallStored = await verificationPool.query('SELECT payload::text AS payload FROM public.spi_tech_cloud_memory_recall WHERE id = $1', [cloudMemoryId]);
+  assert.equal(recallStored.rows[0].payload.includes('plaintext cloud memory integration test'), true);
+  console.log('PostgreSQL Cloud Memory check passed: pending and fast-recall records use plaintext JSON payloads.');
+
   const vaultRecord = await addVaultRecord('nursery', 'concurrency-test-' + suffix, ['vault test phrase'], 'plaintext vault integration test');
   vaultRecordId = vaultRecord.id;
   const vaultRecords = await listVaultRecords('nursery');
@@ -146,6 +178,10 @@ try {
   console.log('PostgreSQL Personal Vault check passed: plaintext records copied to Mine Personal Archive.');
 } finally {
   if (archiveId) await storeA.deleteMineArchiveMessages([archiveId]).catch(() => {});
+  if (cloudMemoryId) {
+    await verificationPool.query('DELETE FROM public.spi_tech_cloud_memory_pending WHERE id = $1', [cloudMemoryId]).catch(() => {});
+    await verificationPool.query('DELETE FROM public.spi_tech_cloud_memory_recall WHERE id = $1', [cloudMemoryId]).catch(() => {});
+  }
   if (vaultRecordId) {
     await removeVaultRecord('nursery', 'concurrency-test-' + suffix).catch(() => {});
     await verificationPool.query('DELETE FROM public.spi_tech_mine_personal_archive WHERE source_record_id = $1', [vaultRecordId]).catch(() => {});
