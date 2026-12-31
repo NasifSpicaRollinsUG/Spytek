@@ -110,7 +110,15 @@ async function readStore() {
     // Coalesce simultaneous cache misses. Transactional reads must use their
     // transaction client and therefore never join this non-transactional load.
     if (!inTransaction && storeCacheLoad) {
-      const parsed = await storeCacheLoad;
+      const pending = storeCacheLoad;
+      const generationAtWait = storeCacheGeneration;
+      const parsed = await pending;
+      // A write may commit while this reader is waiting for the shared load.
+      // Do not return that pre-commit snapshot after the cache was invalidated.
+      if (generationAtWait !== storeCacheGeneration) {
+        if (storeCacheLoad === pending) storeCacheLoad = null;
+        return readStore();
+      }
       return normalizePersistentStore(parsed);
     }
 
