@@ -434,6 +434,21 @@ export function mergeHumanMirrorSelfModelUpdate(previous, update, now = Date.now
   return normalizeHumanMirrorSelfModel(model);
 }
 
+export function formatHumanMirrorUserProfile(value) {
+  const state = normalizeHumanMirrorState(value);
+  const lines = ['Your saved personalization for this conversation:'];
+  if (state.communicationStyle.length) lines.push('Communication: ' + state.communicationStyle.join(', '));
+  for (const item of state.observations) lines.push('• ' + item.category + ': ' + item.value + ' (' + item.evidence + ', ' + Math.round(item.confidence * 100) + '%)');
+  for (const item of state.hypotheses) lines.push('• Tentative ' + item.category + ': ' + item.value + ' (' + Math.round(item.confidence * 100) + '%; expires ' + new Date(item.expiresAt).toISOString().slice(0, 10) + ')');
+  for (const item of state.goals) lines.push('• Goal (' + item.status + '): ' + item.value);
+  for (const item of state.situationalContext) lines.push('• Temporary context — ' + item.topic + ': ' + item.detail + ' (expires ' + new Date(item.expiresAt).toISOString().slice(0, 10) + ')');
+  if (!state.communicationStyle.length && !state.observations.length && !state.hypotheses.length && !state.goals.length && !state.situationalContext.length) {
+    lines.push('No durable preferences, goals, or current context have been saved yet.');
+  }
+  lines.push('', 'You can correct me naturally at any time. Use !personalization clear to remove this conversation profile.');
+  return lines.join('\\n').slice(0, 3000);
+}
+
 export function formatHumanMirrorSelfModelContext(value, personaLabel = 'Abbie') {
   const model = normalizeHumanMirrorSelfModel(value);
   const interests = model.interests.map((item) => '- ' + item.topic + ': ' + item.reason + ' (basis: ' + item.evidenceBasis + ')').join('\n');
