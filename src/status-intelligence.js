@@ -110,10 +110,21 @@ export function createStatusRecord(message = {}, now = Date.now()) {
   if (!authorId) return null;
 
   const id = String(message.key?.id || [authorId, createdAtMs, kind].join(':'));
+  const messageKey = {
+    remoteJid: String(message.key?.remoteJid || ''),
+    id: String(message.key?.id || ''),
+    participant: String(message.key?.participant || ''),
+    fromMe: Boolean(message.key?.fromMe)
+  };
+  for (const field of ['participantAlt', 'participantPn', 'senderPn']) {
+    if (typeof message.key?.[field] === 'string' && message.key[field]) messageKey[field] = message.key[field];
+  }
+
   return {
     id,
     kind,
     authorId,
+    messageKey,
     authorName: String(message.pushName || message.verifiedBizName || '').trim().slice(0, 100),
     text: extractStatusText(content),
     mediaType: extractStatusMediaType(content),
@@ -132,9 +143,10 @@ export async function saveStatusUpdate(message, now = Date.now()) {
 
   await updateBotSettings((settings) => {
     const existing = Array.isArray(settings.statusIntelligenceRecords) ? settings.statusIntelligenceRecords : [];
-    const fresh = existing.filter((item) => Date.parse(item?.expiresAt || '') > now && item?.id !== record.id);
-    fresh.push(record);
-    return { ...settings, statusIntelligenceRecords: fresh.slice(-MAX_STATUS_RECORDS) };
+    const retained = existing.filter((item) => Date.parse(item?.expiresAt || '') > now);
+    if (retained.some((item) => item?.id === record.id)) return settings;
+    retained.push(record);
+    return { ...settings, statusIntelligenceRecords: retained.slice(-MAX_STATUS_RECORDS) };
   });
   return true;
 }
@@ -197,6 +209,7 @@ export function formatRecentStatusUpdates(records = []) {
     const type = record.kind === 'group' ? 'Group Status' : 'Personal Status';
     const media = record.mediaType && record.mediaType !== 'text' ? ' · ' + record.mediaType : '';
     const block = ['', '• ' + author + ' — ' + type + media,
+      '  ID: ' + String(record.id || '').slice(0, 80),
       record.text || (record.mediaType && record.mediaType !== 'text' ? '  Media was detected but not downloaded.' : '  Text content was not available.'),
       '  ' + new Date(record.createdAt).toISOString()];
     if ([...lines, ...block, ...footer].join('\n').length > 3500) {
