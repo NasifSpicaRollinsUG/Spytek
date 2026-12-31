@@ -511,6 +511,15 @@ async function handleMessageInternal(sock, message) {
     // message". Never rewrite an incoming LID to its PN alias for replies.
     const replyJid = getPrivateReplyJid(message) || remoteJid;
     void trackFeatureAwarenessUser(replyJid).catch((error) => console.warn('Feature-awareness user tracking failed:', error.message));
+    const globalUpdatesCommand = privateText.match(/^!updates\s+all\s+(on|off)\s*$/i);
+    if (globalUpdatesCommand && isAuthenticatedOwner) {
+      const enabled = globalUpdatesCommand[1].toLowerCase() === 'on';
+      await setGlobalFeatureAnnouncementsEnabled(enabled);
+      await sock.sendMessage(replyJid, { text: enabled
+        ? 'Global Abbie update alerts are enabled again for eligible users.'
+        : 'Global Abbie update alerts are now stopped for everyone.' });
+      return;
+    }
     const updatesCommand = privateText.match(/^!updates(?:\s+(on|off))?\s*$/i);
     if (updatesCommand) {
       const action = String(updatesCommand[1] || '').toLowerCase();
