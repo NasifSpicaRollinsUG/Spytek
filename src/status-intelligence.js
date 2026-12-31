@@ -153,7 +153,22 @@ export async function updateStatusMute({ id, idAlt, muted } = {}) {
   return true;
 }
 
+export async function purgeExpiredStatusUpdates(now = Date.now()) {
+  const settings = await getBotSettings();
+  const existing = Array.isArray(settings.statusIntelligenceRecords) ? settings.statusIntelligenceRecords : [];
+  const retained = existing.filter((item) => Date.parse(item?.expiresAt || '') > now);
+  const removed = existing.length - retained.length;
+  if (!removed) return 0;
+  await updateBotSettings((current) => ({
+    ...current,
+    statusIntelligenceRecords: (Array.isArray(current.statusIntelligenceRecords) ? current.statusIntelligenceRecords : [])
+      .filter((item) => Date.parse(item?.expiresAt || '') > now)
+  }));
+  return removed;
+}
+
 export async function getRecentStatusUpdates({ now = Date.now(), limit = 20 } = {}) {
+  await purgeExpiredStatusUpdates(now);
   const settings = await getBotSettings();
   const records = Array.isArray(settings.statusIntelligenceRecords) ? settings.statusIntelligenceRecords : [];
   return records
@@ -172,16 +187,24 @@ export function formatRecentStatusUpdates(records = []) {
     return 'No eligible WhatsApp Status updates have reached the linked account in the last 24 hours. WhatsApp audience and privacy settings still apply.';
   }
   const lines = ['Recent WhatsApp Status updates (up to 24 hours):'];
+  const footer = [
+    '',
+    'Media files are not downloaded. Status content is kept separate from chats, Abbie/Mine memories and general learning.',
+    'Use "!statuses clear" to clear this list.'
+  ];
   for (const record of records) {
     const author = record.authorName || record.authorId || 'Unknown contact';
     const type = record.kind === 'group' ? 'Group Status' : 'Personal Status';
     const media = record.mediaType && record.mediaType !== 'text' ? ' · ' + record.mediaType : '';
-    lines.push('', '• ' + author + ' — ' + type + media);
-    if (record.text) lines.push('  ' + record.text);
-    else if (record.mediaType && record.mediaType !== 'text') lines.push('  Media was detected but not downloaded.');
-    else lines.push('  Text content was not available.');
-    lines.push('  ' + new Date(record.createdAt).toISOString());
+    const block = ['', '• ' + author + ' — ' + type + media,
+      record.text || (record.mediaType && record.mediaType !== 'text' ? '  Media was detected but not downloaded.' : '  Text content was not available.'),
+      '  ' + new Date(record.createdAt).toISOString()];
+    if ([...lines, ...block, ...footer].join('\n').length > 3500) {
+      lines.push('', 'Further Status updates were omitted to keep this WhatsApp reply readable.');
+      break;
+    }
+    lines.push(...block);
   }
-  lines.push('', 'Media files are not downloaded. Status content is kept separate from chats, Abbie/Mine memories and general learning.', 'Use "!statuses clear" to clear this list.');
-  return lines.join('\n').slice(0, 3800);
+  lines.push(...footer);
+  return lines.join('\n');
 }
