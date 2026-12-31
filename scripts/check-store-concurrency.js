@@ -99,7 +99,7 @@ try {
   const recoveredMedia = await storeB.getMineArchiveMedia(archiveId);
   assert.equal(recoveredMedia.bytes.toString(), 'mine-private-media-bytes');
   assert.equal(recoveredMedia.mimeType, 'image/png');
-  console.log('PostgreSQL Mine archive check passed: encrypted message payload, raw message data and media survived cross-instance read.');
+  console.log('PostgreSQL Mine archive check passed: plaintext message payload, raw message data and media survived cross-instance read.');
 
   const deleted = await storeB.deleteMineArchiveMessages([archiveId]);
   assert.equal(deleted, 1, 'Selective archive deletion should remove the selected message.');
