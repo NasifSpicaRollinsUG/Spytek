@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildStatusAuthorScope, hasSupportedStatusContent, isValidStatusReaction, MAX_STATUS_MEDIA_BYTES, parseStatusInteractionDecision } from './status-interactions.js';
+import { buildQuotedStatusMessage, buildStatusAuthorScope, hasSupportedStatusContent, isValidStatusReaction, MAX_STATUS_MEDIA_BYTES, parseStatusInteractionDecision } from './status-interactions.js';
 
 test('accepts a single emoji reaction and rejects text or multiple emoji', () => {
   assert.equal(isValidStatusReaction('❤️'), true);
@@ -67,4 +67,24 @@ test('loads group Status author personalization from the matching group-member s
 test('does not fall back to another scope when group identity is incomplete', () => {
   assert.equal(buildStatusAuthorScope({ kind: 'group', authorId: '256700000002@s.whatsapp.net' }), null);
   assert.equal(buildStatusAuthorScope({ kind: 'personal' }), null);
+});
+
+test('builds a quoted original personal Status and restores stored thumbnail buffers', () => {
+  const record = {
+    kind: 'personal',
+    quotedMessage: {
+      key: { remoteJid: 'status@broadcast', participant: '123@s.whatsapp.net', id: 'status-quote-1' },
+      message: { imageMessage: { caption: 'At the lake', jpegThumbnail: { type: 'Buffer', data: [1, 2, 3] } } }
+    }
+  };
+  const quoted = buildQuotedStatusMessage(record);
+  assert.equal(quoted.key.remoteJid, 'status@broadcast');
+  assert.equal(quoted.key.participant, '123@s.whatsapp.net');
+  assert.equal(quoted.message.imageMessage.caption, 'At the lake');
+  assert.deepEqual([...quoted.message.imageMessage.jpegThumbnail], [1, 2, 3]);
+});
+
+test('does not create a quoted reply for group statuses or missing quote context', () => {
+  assert.equal(buildQuotedStatusMessage({ kind: 'group', quotedMessage: { key: { id: 'x' }, message: { conversation: 'x' } } }), null);
+  assert.equal(buildQuotedStatusMessage({ kind: 'personal', quotedMessage: null }), null);
 });
