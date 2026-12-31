@@ -72,3 +72,13 @@ test('2027 Uganda calendar includes national remembrance and treats lunar dates 
   assert.match(eid.context, /Do not publish an Eid greeting unless this date has been officially confirmed/);
   assert.deepEqual(getStatusCalendarContext('2027-03-26').observances.map((item) => item.name), ['Good Friday']);
 });
+
+
+test('owner birthday is a private annual Status occasion alongside Africa Day', () => {
+  const context = getStatusCalendarContext('2027-05-25', '05-25');
+  assert.deepEqual(context.observances.map((item) => item.name), ['Africa Day', "Owner's birthday"]);
+  const birthday = context.observances.find((item) => item.ownerOnly);
+  assert.equal(birthday.scope, 'Owner birthday');
+  assert.match(birthday.context, /birthday Status/);
+  assert.deepEqual(getStatusCalendarContext('2027-05-24', '05-25').observances, []);
+});
