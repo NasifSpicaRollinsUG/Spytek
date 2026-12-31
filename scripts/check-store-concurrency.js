@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
+import { addVaultRecord, listVaultRecords, copyVaultRecordsToMinePersonalArchive, listMinePersonalArchiveRecords, removeVaultRecord, closePersonalVaultPool } from '../src/personal-vault.js';
+import { queueCloudMemoryMessage, closeCloudMemoryPool } from '../src/cloud-memory.js';
 import { createEmptyHumanMirrorState, hashHumanMirrorScope, mergeHumanMirrorUpdate } from '../src/human-mirror-state.js';
 
 if (!process.env.DATABASE_URL) {
@@ -8,9 +10,44 @@ if (!process.env.DATABASE_URL) {
 }
 
 const suffix = randomBytes(6).toString('hex');
-process.env.MINE_ARCHIVE_ENCRYPTION_KEY = randomBytes(32).toString('hex');
-process.env.CLOUD_MEMORY_ENCRYPTION_KEY = randomBytes(32).toString('hex');
 const verificationPool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false } });
+// Start from the previous production table shapes to verify additive migration.
+await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_mine_archive (
+  id text PRIMARY KEY, conversation_id text NOT NULL,
+  persona text NOT NULL CHECK (persona IN ('girlfriend', 'test')),
+  direction text NOT NULL CHECK (direction IN ('incoming', 'outgoing')),
+  message_id text NOT NULL, message_at timestamptz NOT NULL,
+  ciphertext bytea NOT NULL, nonce bytea, auth_tag bytea,
+  size_bytes bigint NOT NULL DEFAULT 0, media_mime text, media_name text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (conversation_id, message_id, direction)
+)`);
+await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_human_mirror_state (
+  scope_hash text PRIMARY KEY, encrypted_state jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+)`);
+await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_private_vault_records (
+  id text PRIMARY KEY, vault text NOT NULL CHECK (vault IN ('nursery','secondary','primary')),
+  ciphertext bytea NOT NULL, nonce bytea NOT NULL, auth_tag bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+)`);
+await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_mine_personal_archive (
+  id text PRIMARY KEY, source_vault text NOT NULL CHECK (source_vault IN ('nursery','secondary','primary')),
+  source_record_id text NOT NULL, ciphertext bytea NOT NULL, nonce bytea NOT NULL,
+  auth_tag bytea NOT NULL, copied_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (source_vault, source_record_id)
+)`);
+await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_pending (
+  id text PRIMARY KEY, scope text NOT NULL CHECK (scope IN ('group','private')),
+  conversation_hash text NOT NULL, message_at timestamptz NOT NULL, ciphertext bytea NOT NULL,
+  size_bytes bigint NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'pending'
+  CHECK (status IN ('pending','claimed')), claimed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now()
+)`);
+await verificationPool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_recall (
+  id text PRIMARY KEY, scope text NOT NULL CHECK (scope IN ('group','private')),
+  conversation_hash text NOT NULL, message_at timestamptz NOT NULL,
+  terms text[] NOT NULL DEFAULT '{}', ciphertext bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+)`);
 const [storeA, storeB] = await Promise.all([
   import(`../src/store.js?store-instance=a-${suffix}`),
   import(`../src/store.js?store-instance=b-${suffix}`)
@@ -19,8 +56,10 @@ const groupId = `db-concurrency-${suffix}@g.us`;
 const expected = 100;
 const archiveMessageId = `archive-${suffix}`;
 const humanMirrorScope = `private:human-mirror-concurrency-${suffix}`;
-const humanMirrorScopeHash = hashHumanMirrorScope(humanMirrorScope, process.env.CLOUD_MEMORY_ENCRYPTION_KEY);
+const humanMirrorScopeHash = hashHumanMirrorScope(humanMirrorScope, process.env.DATABASE_URL);
 let archiveId = null;
+let vaultRecordId = null;
+let cloudMemoryId = null;
 
 try {
   await storeA.resetGroupData(groupId);
@@ -54,14 +93,14 @@ try {
   const mirrorState = await storeB.getHumanMirrorState(humanMirrorScope);
   assert.equal(mirrorState.interactionCount, mirrorUpdates, 'Concurrent Human Mirror writes must not overwrite experience updates.');
   assert.equal(mirrorState.observations[0]?.value, 'prefers concise replies');
-  const encryptedMirror = await verificationPool.query(
-    'SELECT scope_hash, encrypted_state::text AS encrypted_state FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1',
+  const storedMirror = await verificationPool.query(
+    'SELECT scope_hash, state_payload::text AS state_payload FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1',
     [humanMirrorScopeHash]
   );
-  assert.equal(encryptedMirror.rowCount, 1);
-  assert.equal(encryptedMirror.rows[0].scope_hash.includes('human-mirror-concurrency'), false);
-  assert.equal(encryptedMirror.rows[0].encrypted_state.includes('prefers concise replies'), false);
-  console.log('PostgreSQL Human Mirror check passed: concurrent experience updates survived cross-instance reads and remained encrypted.');
+  assert.equal(storedMirror.rowCount, 1);
+  assert.equal(storedMirror.rows[0].scope_hash.includes('human-mirror-concurrency'), false);
+  assert.equal(storedMirror.rows[0].state_payload.includes('prefers concise replies'), true);
+  console.log('PostgreSQL Human Mirror check passed: concurrent experience updates survived cross-instance reads in plaintext JSON.');
 
 
   const archiveWrite = await storeA.archiveMineMessage({
@@ -79,12 +118,12 @@ try {
   archiveId = archiveWrite.id;
 
   const stored = await verificationPool.query(
-    'SELECT ciphertext FROM public.spi_tech_mine_archive WHERE id = $1',
+    'SELECT payload::text AS payload FROM public.spi_tech_mine_archive WHERE id = $1',
     [archiveId]
   );
   assert.equal(stored.rowCount, 1);
   assert.equal(
-    stored.rows[0].ciphertext.toString('utf8').includes('private archive integration test'),
+    stored.rows[0].payload.includes('private archive integration test'),
     true,
     'Mine archive payloads are intentionally stored as plaintext JSON.'
   );
@@ -106,9 +145,48 @@ try {
   const afterDelete = await storeA.listMineArchiveMessages({ persona: 'test', limit: 10 });
   assert.equal(afterDelete.some((item) => item.id === archiveId), false);
   console.log('PostgreSQL Mine archive deletion check passed.');
+
+  const cloudConversationId = 'private:cloud-memory-concurrency-' + suffix;
+  const cloudRecord = {
+    scope: 'private', conversationId: cloudConversationId, direction: 'incoming',
+    senderId: 'sender-test', senderName: 'Test', messageId: 'cloud-' + suffix,
+    timestamp: new Date().toISOString(), text: 'plaintext cloud memory integration test',
+    messageType: 'text'
+  };
+  assert.equal(await queueCloudMemoryMessage(cloudRecord), true);
+  const cloudStored = await verificationPool.query(
+    'SELECT id, payload::text AS payload FROM public.spi_tech_cloud_memory_pending WHERE conversation_hash = $1',
+    [createHash('sha256').update(cloudConversationId.toLowerCase()).digest('hex')]
+  );
+  assert.equal(cloudStored.rowCount, 1);
+  cloudMemoryId = cloudStored.rows[0].id;
+  assert.equal(cloudStored.rows[0].payload.includes('plaintext cloud memory integration test'), true);
+  const recallStored = await verificationPool.query('SELECT payload::text AS payload FROM public.spi_tech_cloud_memory_recall WHERE id = $1', [cloudMemoryId]);
+  assert.equal(recallStored.rows[0].payload.includes('plaintext cloud memory integration test'), true);
+  console.log('PostgreSQL Cloud Memory check passed: pending and fast-recall records use plaintext JSON payloads.');
+
+  const vaultRecord = await addVaultRecord('nursery', 'concurrency-test-' + suffix, ['vault test phrase'], 'plaintext vault integration test');
+  vaultRecordId = vaultRecord.id;
+  const vaultRecords = await listVaultRecords('nursery');
+  assert.ok(vaultRecords.some((item) => item.id === vaultRecordId && item.label === vaultRecord.label));
+  const vaultCopy = await copyVaultRecordsToMinePersonalArchive();
+  assert.equal(vaultCopy.copied, 1);
+  const minePersonalRecords = await listMinePersonalArchiveRecords();
+  assert.ok(minePersonalRecords.some((item) => item.label === vaultRecord.label));
+  const vaultStored = await verificationPool.query('SELECT record_data::text AS record_data FROM public.spi_tech_private_vault_records WHERE id = $1', [vaultRecordId]);
+  assert.equal(vaultStored.rows[0].record_data.includes('plaintext vault integration test'), true);
+  console.log('PostgreSQL Personal Vault check passed: plaintext records copied to Mine Personal Archive.');
 } finally {
   if (archiveId) await storeA.deleteMineArchiveMessages([archiveId]).catch(() => {});
+  if (cloudMemoryId) {
+    await verificationPool.query('DELETE FROM public.spi_tech_cloud_memory_pending WHERE id = $1', [cloudMemoryId]).catch(() => {});
+    await verificationPool.query('DELETE FROM public.spi_tech_cloud_memory_recall WHERE id = $1', [cloudMemoryId]).catch(() => {});
+  }
+  if (vaultRecordId) {
+    await removeVaultRecord('nursery', 'concurrency-test-' + suffix).catch(() => {});
+    await verificationPool.query('DELETE FROM public.spi_tech_mine_personal_archive WHERE source_record_id = $1', [vaultRecordId]).catch(() => {});
+  }
   await verificationPool.query('DELETE FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1', [humanMirrorScopeHash]).catch(() => {});
   await storeA.resetGroupData(groupId);
-  await Promise.all([storeA.closeStore(), storeB.closeStore(), verificationPool.end()]);
+  await Promise.all([storeA.closeStore(), storeB.closeStore(), closePersonalVaultPool(), closeCloudMemoryPool(), verificationPool.end()]);
 }

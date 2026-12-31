@@ -3,8 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { performance } from 'node:perf_hooks';
-import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
-import { decryptHumanMirrorRecord, encryptHumanMirrorRecord, hashHumanMirrorScope } from './human-mirror-state.js';
+import { randomBytes } from 'node:crypto';
+import { normalizeHumanMirrorState, hashHumanMirrorScope } from './human-mirror-state.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { hashActivityIdentity, summarizeGroupActivity } from './group-activity.js';
 
@@ -66,7 +66,8 @@ async function getPersistentStore() {
         direction text NOT NULL CHECK (direction IN ('incoming', 'outgoing')),
         message_id text NOT NULL,
         message_at timestamptz NOT NULL,
-        ciphertext bytea NOT NULL,
+        ciphertext bytea,
+        payload jsonb,
         nonce bytea,
         auth_tag bytea,
         size_bytes bigint NOT NULL DEFAULT 0,
@@ -75,11 +76,14 @@ async function getPersistentStore() {
         created_at timestamptz NOT NULL DEFAULT now(),
         UNIQUE (conversation_id, message_id, direction)
       )`);
-      // Mine archive payloads are stored as plaintext JSON; nonce/auth_tag remain nullable for schema compatibility.
-      await storePool.query('ALTER TABLE public.spi_tech_mine_archive ALTER COLUMN nonce DROP NOT NULL, ALTER COLUMN auth_tag DROP NOT NULL');
+      // New Mine archive payloads use JSON. Legacy encrypted bytes remain untouched in their original columns.
+      await storePool.query('ALTER TABLE public.spi_tech_mine_archive ADD COLUMN IF NOT EXISTS payload jsonb');
+      await storePool.query('ALTER TABLE public.spi_tech_mine_archive ALTER COLUMN ciphertext DROP NOT NULL, ALTER COLUMN nonce DROP NOT NULL, ALTER COLUMN auth_tag DROP NOT NULL');
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_archive_conversation_time_idx ON public.spi_tech_mine_archive (conversation_id, message_at DESC)');
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_archive_persona_time_idx ON public.spi_tech_mine_archive (persona, message_at DESC)');
-      await storePool.query('CREATE TABLE IF NOT EXISTS public.spi_tech_human_mirror_state (scope_hash text PRIMARY KEY, encrypted_state jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
+      await storePool.query('CREATE TABLE IF NOT EXISTS public.spi_tech_human_mirror_state (scope_hash text PRIMARY KEY, encrypted_state jsonb, updated_at timestamptz NOT NULL DEFAULT now())');
+      await storePool.query('ALTER TABLE public.spi_tech_human_mirror_state ADD COLUMN IF NOT EXISTS state_payload jsonb');
+      await storePool.query('ALTER TABLE public.spi_tech_human_mirror_state ALTER COLUMN encrypted_state DROP NOT NULL');
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_human_mirror_state_updated_idx ON public.spi_tech_human_mirror_state (updated_at DESC)');
     })().catch((error) => {
         // Do not permanently cache a rejected initialization promise. A later
@@ -660,18 +664,8 @@ export async function markMineAppreciationDelivered(id, now = new Date()) {
 }
 
 function decodeMineArchivePayload(row) {
-  // New records are plain JSON. Keep legacy AES-GCM read compatibility only
-  // for records created by older versions, if their old key is still configured.
-  const bytes = Buffer.from(row.ciphertext);
-  if (row.nonce && row.auth_tag) {
-    const configured = String(process.env.MINE_ARCHIVE_ENCRYPTION_KEY || '').trim();
-    const key = /^[a-f0-9]{64}$/i.test(configured) ? Buffer.from(configured, 'hex') : Buffer.from(configured, 'base64');
-    if (key.length !== 32) throw new Error('This legacy Mine archive record is encrypted and its old key is not configured.');
-    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(row.nonce));
-    decipher.setAuthTag(Buffer.from(row.auth_tag));
-    return JSON.parse(Buffer.concat([decipher.update(bytes), decipher.final()]).toString('utf8'));
-  }
-  return JSON.parse(bytes.toString('utf8'));
+  if (!row.payload) throw new Error('Legacy encrypted Mine archive record is preserved but is not readable by this version.');
+  return row.payload;
 }
 
 export async function archiveMineMessage({
@@ -702,20 +696,20 @@ export async function archiveMineMessage({
   const sizeBytes = plainBytes.length;
   const result = await pool.query(
     `INSERT INTO public.spi_tech_mine_archive
-      (id, conversation_id, persona, direction, message_id, message_at, ciphertext, nonce, auth_tag, size_bytes, media_mime, media_name)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+      (id, conversation_id, persona, direction, message_id, message_at, payload, size_bytes, media_mime, media_name)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)
      ON CONFLICT (conversation_id, message_id, direction) DO NOTHING
      RETURNING id`,
     [id, String(conversationId), persona, direction, String(messageId || id), Number.isNaN(at.getTime()) ? new Date() : at,
-      plainBytes, null, null, sizeBytes, media?.mimeType || null, media?.fileName || null]
+      JSON.stringify(payload), sizeBytes, media?.mimeType || null, media?.fileName || null]
   );
   return { saved: result.rowCount > 0, id: result.rows[0]?.id || null, sizeBytes, mediaBytes };
 }
 
 export async function getMineArchiveSummary() {
   const pool = await getPersistentStore();
-  const encryptionConfigured = false;
-  if (!pool) return { configured: false, databaseConfigured: false, encryptionConfigured, totalMessages: 0, totalBytes: 0, conversations: [] };
+  const archiveConfigured = Boolean(pool);
+  if (!pool) return { configured: false, databaseConfigured: false, totalMessages: 0, totalBytes: 0, conversations: [] };
   const result = await pool.query(`
     SELECT persona, COUNT(*)::bigint AS messages, COALESCE(SUM(size_bytes),0)::bigint AS bytes,
       MIN(message_at) AS oldest_at, MAX(message_at) AS newest_at
@@ -726,9 +720,8 @@ export async function getMineArchiveSummary() {
     oldestAt: row.oldest_at, newestAt: row.newest_at
   }));
   return {
-    configured: encryptionConfigured,
+    configured: archiveConfigured,
     databaseConfigured: true,
-    encryptionConfigured,
     totalMessages: conversations.reduce((sum, item) => sum + item.messages, 0),
     totalBytes: conversations.reduce((sum, item) => sum + item.bytes, 0),
     conversations
@@ -741,9 +734,9 @@ export async function listMineArchiveMessages({ persona = 'girlfriend', limit = 
   if (!pool) return [];
   const boundedLimit = Math.max(1, Math.min(200, Number(limit) || 100));
   const result = await pool.query(
-    `SELECT id, persona, direction, message_at, ciphertext, nonce, auth_tag, size_bytes, media_mime, media_name
+    `SELECT id, persona, direction, message_at, payload, size_bytes, media_mime, media_name
      FROM public.spi_tech_mine_archive
-     WHERE persona = $1 AND ($3::timestamptz IS NULL OR (message_at, id) < ($3::timestamptz, $4::text))
+     WHERE persona = $1 AND payload IS NOT NULL AND ($3::timestamptz IS NULL OR (message_at, id) < ($3::timestamptz, $4::text))
      ORDER BY message_at DESC, id DESC LIMIT $2`,
     [persona, boundedLimit, beforeAt, beforeId]
   );
@@ -772,9 +765,9 @@ export async function getMineArchiveConversationContext({ conversationId, person
   // Only a compact set is sent to the model: the opening, recent turns, and
   // semantically relevant older turns selected against the current message.
   const result = await pool.query(
-    `SELECT id, direction, message_at, ciphertext, nonce, auth_tag
+    `SELECT id, direction, message_at, payload
      FROM public.spi_tech_mine_archive
-     WHERE conversation_id = $1 AND persona = $2
+     WHERE conversation_id = $1 AND persona = $2 AND payload IS NOT NULL
      ORDER BY message_at ASC, id ASC`,
     [String(conversationId), persona]
   );
@@ -831,7 +824,7 @@ export async function getMineArchiveMedia(id) {
   const pool = await getPersistentStore();
   if (!pool) return null;
   const result = await pool.query(
-    'SELECT ciphertext, nonce, auth_tag FROM public.spi_tech_mine_archive WHERE id = $1',
+    'SELECT payload FROM public.spi_tech_mine_archive WHERE id = $1 AND payload IS NOT NULL',
     [String(id)]
   );
   if (!result.rows[0]) return null;
@@ -864,53 +857,49 @@ export async function updateBotSettings(updater) {
 }
 
 
-function getHumanMirrorSecret() {
-  // Reuse the existing archive key when configured; DATABASE_URL is a stable
-  // server-side secret fallback. Never persist plaintext profiles without a key.
-  return String(process.env.CLOUD_MEMORY_ENCRYPTION_KEY || process.env.DATABASE_URL || '').trim();
+function getHumanMirrorScopeSecret() {
+  return String(process.env.DATABASE_URL || '').trim();
 }
 
 export async function getHumanMirrorState(scopeKey) {
-  const secret = getHumanMirrorSecret();
+  const secret = getHumanMirrorScopeSecret();
   if (!secret || !scopeKey) return null;
   const recordKey = hashHumanMirrorScope(scopeKey, secret);
   const pool = await getPersistentStore();
   if (pool) {
-    const result = await queryStore(pool, 'SELECT encrypted_state FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1', [recordKey]);
-    return decryptHumanMirrorRecord(result.rows[0]?.encrypted_state, secret);
+    const result = await queryStore(pool, 'SELECT state_payload FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1', [recordKey]);
+    return result.rows[0]?.state_payload ? normalizeHumanMirrorState(result.rows[0].state_payload) : null;
   }
   const db = await readStore();
-  return decryptHumanMirrorRecord(db.humanMirror?.records?.[recordKey], secret);
+  return db.humanMirror?.records?.[recordKey] ? normalizeHumanMirrorState(db.humanMirror.records[recordKey]) : null;
 }
 
 export async function updateHumanMirrorState(scopeKey, updater) {
-  const secret = getHumanMirrorSecret();
+  const secret = getHumanMirrorScopeSecret();
   if (!secret || !scopeKey || typeof updater !== 'function') return null;
   return serialize(async () => {
     const recordKey = hashHumanMirrorScope(scopeKey, secret);
     const pool = await getPersistentStore();
     if (pool) {
-      const result = await queryStore(pool, 'SELECT encrypted_state FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1 FOR UPDATE', [recordKey]);
-      const previous = decryptHumanMirrorRecord(result.rows[0]?.encrypted_state, secret);
+      const result = await queryStore(pool, 'SELECT state_payload FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1 FOR UPDATE', [recordKey]);
+      const previous = result.rows[0]?.state_payload ? normalizeHumanMirrorState(result.rows[0].state_payload) : null;
       const next = updater(previous);
       if (!next || typeof next !== 'object') return previous;
-      const encrypted = encryptHumanMirrorRecord(next, secret);
-      if (!encrypted) return previous;
+      const payload = normalizeHumanMirrorState(next);
       await queryStore(pool,
-        'INSERT INTO public.spi_tech_human_mirror_state (scope_hash, encrypted_state, updated_at) VALUES ($1, $2::jsonb, now()) ON CONFLICT (scope_hash) DO UPDATE SET encrypted_state = EXCLUDED.encrypted_state, updated_at = now()',
-        [recordKey, JSON.stringify(encrypted)]
+        'INSERT INTO public.spi_tech_human_mirror_state (scope_hash, state_payload, updated_at) VALUES ($1, $2::jsonb, now()) ON CONFLICT (scope_hash) DO UPDATE SET state_payload = EXCLUDED.state_payload, updated_at = now()',
+        [recordKey, JSON.stringify(payload)]
       );
       return next;
     }
     const db = await readStore();
     db.humanMirror ||= { records: {} };
     db.humanMirror.records ||= {};
-    const previous = decryptHumanMirrorRecord(db.humanMirror.records[recordKey], secret);
+    const previous = db.humanMirror.records[recordKey] ? normalizeHumanMirrorState(db.humanMirror.records[recordKey]) : null;
     const next = updater(previous);
     if (!next || typeof next !== 'object') return previous;
-    const encrypted = encryptHumanMirrorRecord(next, secret);
-    if (!encrypted) return previous;
-    db.humanMirror.records[recordKey] = encrypted;
+    const payload = normalizeHumanMirrorState(next);
+    db.humanMirror.records[recordKey] = payload;
     await writeStore(db);
     return next;
   });

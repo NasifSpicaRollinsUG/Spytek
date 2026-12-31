@@ -78,21 +78,17 @@ test('vault help explains that Mine Personal Archive is a separate copy', async 
   assert.match(messages[0], /without removing the originals/);
 });
 
-test('Mine archive copy uses the existing Mine archive key without a second secret', async () => {
-  const previousPersonal = process.env.MINE_PERSONAL_ARCHIVE_ENCRYPTION_KEY;
-  const previousMine = process.env.MINE_ARCHIVE_ENCRYPTION_KEY;
-  delete process.env.MINE_PERSONAL_ARCHIVE_ENCRYPTION_KEY;
-  delete process.env.MINE_ARCHIVE_ENCRYPTION_KEY;
+test('Mine archive copy no longer requires an application encryption key', async () => {
+  const previousDatabase = process.env.DATABASE_URL;
+  delete process.env.DATABASE_URL;
   const messages = [];
   const sock = { sendMessage: async (_jid, message) => messages.push(message.text) };
   try {
     assert.equal(await handlePersonalVaultOwnerCommand(sock, 'owner@s.whatsapp.net', 'vault copy-to-mine'), true);
-    assert.match(messages[0], /MINE_ARCHIVE_ENCRYPTION_KEY/);
-    assert.doesNotMatch(messages[0], /MINE_PERSONAL_ARCHIVE_ENCRYPTION_KEY/);
+    assert.match(messages[0], /persistent database is unavailable/i);
+    assert.doesNotMatch(messages[0], /encryption key/i);
   } finally {
-    if (previousPersonal === undefined) delete process.env.MINE_PERSONAL_ARCHIVE_ENCRYPTION_KEY;
-    else process.env.MINE_PERSONAL_ARCHIVE_ENCRYPTION_KEY = previousPersonal;
-    if (previousMine === undefined) delete process.env.MINE_ARCHIVE_ENCRYPTION_KEY;
-    else process.env.MINE_ARCHIVE_ENCRYPTION_KEY = previousMine;
+    if (previousDatabase === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDatabase;
   }
 });

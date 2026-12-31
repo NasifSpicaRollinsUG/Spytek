@@ -568,7 +568,7 @@ export async function handleOwnerCommand(sock, chat, commandText, prefix = '!') 
           return true;
         }
         const saved = await addVaultRecord(match[1], match[2], match[3].split(';'), match[4], ownerAliases);
-        await send(sock, chat, 'Saved encrypted vault record "' + saved.label + '" in the selected private compartment.');
+        await send(sock, chat, 'Saved vault record "' + saved.label + '" in the selected private compartment.');
         return true;
       }
       if (mode === 'list') {
@@ -585,7 +585,7 @@ export async function handleOwnerCommand(sock, chat, commandText, prefix = '!') 
           return true;
         }
         const removed = await removeVaultRecord(match[1], match[2], ownerAliases);
-        await send(sock, chat, removed ? 'That encrypted record was removed.' : 'I could not find that record in the selected compartment.');
+        await send(sock, chat, removed ? 'That record was removed.' : 'I could not find that record in the selected compartment.');
         return true;
       }
       if (mode === 'key' && (args[1] || '').toLowerCase() === 'create') {
@@ -616,7 +616,7 @@ export async function handleOwnerCommand(sock, chat, commandText, prefix = '!') 
       await send(sock, chat, 'Use !vault help for private vault commands.');
     } catch (error) {
       console.error('Private vault owner command failed:', error?.message || 'unknown error');
-      await send(sock, chat, 'I could not complete that private vault operation. Check that the three independent vault encryption keys and persistent database are configured correctly.');
+      await send(sock, chat, 'I could not complete that private vault operation. Check that the the persistent database are configured correctly.');
     }
     return true;
   }

@@ -54,7 +54,7 @@ test('Cloud Monster Memory dashboard status is owner-authenticated and reports o
   process.env.OWNER_DASHBOARD_TOKEN = 'm'.repeat(40);
   const safeStatus = {
     configured: false, enabled: false, provider: 'r2', missing: ['CLOUDFLARE_R2_BUCKET'],
-    databaseConfigured: true, encryptionConfigured: true, queueAvailable: true,
+    databaseConfigured: true, queueAvailable: true,
     pendingMessages: 3, pendingBytes: 1200, archivedMessages: 42, archivedBytes: 8192, providerArchiveBytes: 8192, providerArchiveMessages: 42, providerArchiveObjects: 4,
     archiveObjects: 4, archiveLimitBytes: 4500000000, archiveUsagePercent: 0,
     storageProviders: [{ provider: 'r2', objects: 4, messages: 42, bytes: 8192 }],

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 
 export const HUMAN_MIRROR_STATE_VERSION = 1;
 const MAX_OBSERVATIONS = 24;
@@ -361,26 +361,6 @@ export function deriveHumanMirrorScopeKey({ conversationId, participantId = null
   // remains intact. Abbie moves to an explicit namespace to prevent either
   // persona from reading or updating the other's private state.
   return persona === 'mine' ? 'private:' + conversation : 'abbie:private:' + conversation;
-}
-
-export function encryptHumanMirrorRecord(value, secret, nonce = randomBytes(12)) {
-  if (!secret || !value || typeof value !== 'object') return null;
-  const key = createHash('sha256').update(String(secret)).digest();
-  const iv = Buffer.from(nonce);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
-  return { version: 1, nonce: iv.toString('base64'), authTag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64') };
-}
-
-export function decryptHumanMirrorRecord(record, secret) {
-  if (!secret || record?.version !== 1 || !record.nonce || !record.authTag || !record.ciphertext) return null;
-  try {
-    const key = createHash('sha256').update(String(secret)).digest();
-    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(record.nonce, 'base64'));
-    decipher.setAuthTag(Buffer.from(record.authTag, 'base64'));
-    const plaintext = Buffer.concat([decipher.update(Buffer.from(record.ciphertext, 'base64')), decipher.final()]).toString('utf8');
-    return normalizeHumanMirrorState(JSON.parse(plaintext));
-  } catch { return null; }
 }
 
 export function hashHumanMirrorScope(scopeKey, secret) {

@@ -11,8 +11,6 @@ import {
   parseHumanMirrorResponse,
   formatHumanMirrorContext,
   deriveHumanMirrorScopeKey,
-  encryptHumanMirrorRecord,
-  decryptHumanMirrorRecord,
   hashHumanMirrorScope
 } from './human-mirror-state.js';
 
@@ -81,19 +79,11 @@ test('conversation scopes isolate Abbie, Mine, and individual group participants
   );
 });
 
-test('encrypted Human Mirror records are authenticated and scope identifiers are pseudonymised', () => {
-  const secret = 'test-encryption-secret';
-  const state = mergeHumanMirrorUpdate(createEmptyHumanMirrorState(), {
-    observations: [{ category: 'preference', value: 'likes astronomy', evidence: 'explicit', confidence: 0.9 }]
-  }, Date.now());
-  const encrypted = encryptHumanMirrorRecord(state, secret, Buffer.alloc(12, 7));
-  assert.ok(encrypted);
-  assert.equal(JSON.stringify(encrypted).includes('likes astronomy'), false);
-  assert.deepEqual(decryptHumanMirrorRecord(encrypted, secret), normalizeHumanMirrorState(state));
-  assert.equal(decryptHumanMirrorRecord(encrypted, 'wrong-secret'), null);
+test('Human Mirror scope identifiers are pseudonymised with a keyed digest', () => {
+  const secret = 'test-scope-secret';
   assert.notEqual(hashHumanMirrorScope('private:chat-a', secret), hashHumanMirrorScope('private:chat-b', secret));
+  assert.equal(hashHumanMirrorScope('private:chat-a', secret), hashHumanMirrorScope('private:chat-a', secret));
 });
-
 test('malformed structured envelopes never leak internal JSON as a WhatsApp reply', () => {
   const malformed = parseHumanMirrorResponse('{"reply":"Hello", "humanMirrorUpdate":');
   assert.equal(malformed.reply, '');

@@ -1,15 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseCloudMemoryKey, encryptCloudMemoryBytes, decryptCloudMemoryBytes, createCloudMemoryRecallTerms, extractCloudMemoryText,
+  createCloudMemoryRecallTerms, extractCloudMemoryText,
   createIncomingMessageArchiveRecord, createOutgoingMessageArchiveRecord, resolveCloudMemoryStorageConfig, getCloudMemoryConfigurationStatus, isCloudMemoryQueueAvailable, getCloudMemoryArchiveLimitBytes, TIGRIS_FREE_TIER
 } from './cloud-memory.js';
 
-test('encryption key parser accepts 32-byte hex and base64 keys', () => {
-  assert.equal(parseCloudMemoryKey('a'.repeat(64)).length, 32);
-  assert.equal(parseCloudMemoryKey(Buffer.alloc(32, 2).toString('base64')).length, 32);
-  assert.equal(parseCloudMemoryKey('invalid'), null);
-});
 test('private recall term indexing remains available with or without an HMAC key', () => {
   const unkeyed = createCloudMemoryRecallTerms('Meeting tomorrow at ten', null);
   const keyed = createCloudMemoryRecallTerms('Meeting tomorrow at ten', Buffer.alloc(32, 4));
@@ -18,14 +13,6 @@ test('private recall term indexing remains available with or without an HMAC key
   assert.ok(unkeyed.every((term) => /^[a-f0-9]{64}$/.test(term)));
   assert.ok(keyed.every((term) => /^[a-f0-9]{64}$/.test(term)));
   assert.notDeepEqual(unkeyed, keyed);
-});
-test('AES-GCM encryption authenticates and restores archive bytes', () => {
-  const key = Buffer.alloc(32, 11);
-  const encrypted = encryptCloudMemoryBytes(Buffer.from('complete conversation'), key);
-  assert.equal(decryptCloudMemoryBytes(encrypted, key).toString('utf8'), 'complete conversation');
-  const corrupted = Buffer.from(encrypted);
-  corrupted[corrupted.length - 1] ^= 1;
-  assert.throws(() => decryptCloudMemoryBytes(corrupted, key));
 });
 test('extracts full text and captions from WhatsApp messages', () => {
   assert.equal(extractCloudMemoryText({ conversation: 'Preserve every original word.' }), 'Preserve every original word.');
@@ -59,7 +46,6 @@ test('outgoing replies are archived and status broadcasts are excluded', () => {
 test('R2 config accepts the existing Cloudflare account ID and explicit provider selection', () => {
   const env = {
     CLOUD_MEMORY_PROVIDER: 'r2',
-    CLOUD_MEMORY_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
     CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
     CLOUDFLARE_R2_ACCESS_KEY_ID: 'r2-access-key',
     CLOUDFLARE_R2_SECRET_ACCESS_KEY: 'r2-secret-key',
@@ -75,7 +61,6 @@ test('R2 config accepts the existing Cloudflare account ID and explicit provider
 test('explicit R2 selection overrides legacy generic S3 provider detection', () => {
   const env = {
     CLOUD_MEMORY_PROVIDER: 'r2',
-    CLOUD_MEMORY_ENCRYPTION_KEY: Buffer.alloc(32, 8).toString('hex'),
     CLOUD_MEMORY_S3_ENDPOINT: 'https://legacy-storage.example',
     CLOUD_MEMORY_S3_ACCESS_KEY_ID: 'legacy-access',
     CLOUD_MEMORY_S3_SECRET_ACCESS_KEY: 'legacy-secret',
@@ -93,7 +78,6 @@ test('Cloud Memory diagnostic reports missing R2 fields without revealing secret
   const status = getCloudMemoryConfigurationStatus({
     CLOUD_MEMORY_PROVIDER: 'r2',
     CLOUDFLARE_ACCOUNT_ID: 'c'.repeat(32),
-    CLOUD_MEMORY_ENCRYPTION_KEY: Buffer.alloc(32, 3).toString('hex'),
     DATABASE_URL: 'postgres://example.invalid/db'
   });
   assert.equal(status.configured, false);
@@ -106,11 +90,10 @@ test('Cloud Memory diagnostic reports missing R2 fields without revealing secret
 test('Cloud Memory staging availability depends on the database, not object-storage credentials', () => {
   const env = {
     DATABASE_URL: 'postgres://example.invalid/db',
-    CLOUD_MEMORY_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString('hex')
   };
   assert.equal(isCloudMemoryQueueAvailable(env), true);
-  assert.equal(isCloudMemoryQueueAvailable({ ...env, CLOUD_MEMORY_ENCRYPTION_KEY: 'invalid' }), true);
-  assert.equal(isCloudMemoryQueueAvailable({ CLOUD_MEMORY_ENCRYPTION_KEY: env.CLOUD_MEMORY_ENCRYPTION_KEY }), false);
+  assert.equal(isCloudMemoryQueueAvailable({ DATABASE_URL: env.DATABASE_URL }), true);
+  assert.equal(isCloudMemoryQueueAvailable({}), false);
 });
 
 test('Tigris archive cap and monthly request limits preserve free-tier headroom', () => {
