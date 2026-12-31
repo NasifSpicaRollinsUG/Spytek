@@ -34,9 +34,9 @@ export const VERIFIED_FEATURE_CAPABILITIES = Object.freeze([
     facts: [
       'The verified owner can list eligible personal and group Status updates received by the linked WhatsApp account with !statuses and clear the list with !statuses clear.',
       'Status text and captions are retained for no longer than 24 hours and are kept separate from chat archives, Abbie and Mine memories, and general learning.',
-      'For text/caption-bearing Status updates, Abbie can reason about whether to send an emoji reaction, a private reply, both, or no response; group Status updates can receive reactions only.',
+      'Abbie is instructed to send an emoji reaction for every eligible text, image, video, animated GIF, audio, document or sticker Status; for personal Statuses she may also send a private reply, while group Statuses receive reactions only.',
       'Automatic Status interactions can be paused or resumed by the verified owner with !statuses interactions off or !statuses interactions on.',
-      'Status media is not downloaded or visually analysed, and Spytek does not bypass WhatsApp audience or privacy settings.',
+      'Status media downloads are capped at 2 MiB; the current implementation does not download media and therefore uses only supplied captions and media-type metadata, without pretending to see or hear the media.',
       'Native reposting of another person’s Status is not exposed by Baileys; reposting remains a manual WhatsApp action requiring the owner’s approval.'
     ]
   },
