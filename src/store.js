@@ -66,14 +66,16 @@ async function getPersistentStore() {
         message_id text NOT NULL,
         message_at timestamptz NOT NULL,
         ciphertext bytea NOT NULL,
-        nonce bytea NOT NULL,
-        auth_tag bytea NOT NULL,
+        nonce bytea,
+        auth_tag bytea,
         size_bytes bigint NOT NULL DEFAULT 0,
         media_mime text,
         media_name text,
         created_at timestamptz NOT NULL DEFAULT now(),
         UNIQUE (conversation_id, message_id, direction)
       )`);
+      // Mine archive payloads are stored as plaintext JSON; nonce/auth_tag remain nullable for schema compatibility.
+      await storePool.query('ALTER TABLE public.spi_tech_mine_archive ALTER COLUMN nonce DROP NOT NULL, ALTER COLUMN auth_tag DROP NOT NULL');
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_archive_conversation_time_idx ON public.spi_tech_mine_archive (conversation_id, message_at DESC)');
       await storePool.query('CREATE INDEX IF NOT EXISTS spi_tech_mine_archive_persona_time_idx ON public.spi_tech_mine_archive (persona, message_at DESC)');
       await storePool.query('CREATE TABLE IF NOT EXISTS public.spi_tech_human_mirror_state (scope_hash text PRIMARY KEY, encrypted_state jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
@@ -642,28 +644,19 @@ export async function markMineAppreciationDelivered(id, now = new Date()) {
   });
 }
 
-function getMineArchiveEncryptionKey() {
-  const configured = String(process.env.MINE_ARCHIVE_ENCRYPTION_KEY || '').trim();
-  if (/^[a-f0-9]{64}$/i.test(configured)) return Buffer.from(configured, 'hex');
-  const decoded = Buffer.from(configured, 'base64');
-  if (decoded.length === 32) return decoded;
-  throw new Error('Mine archive encryption is not configured. Set MINE_ARCHIVE_ENCRYPTION_KEY to a private 32-byte key.');
-}
-
-function encryptMineArchivePayload(payload) {
-  const key = getMineArchiveEncryptionKey();
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, nonce);
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
-  return { ciphertext, nonce, authTag: cipher.getAuthTag() };
-}
-
-function decryptMineArchivePayload(row) {
-  const key = getMineArchiveEncryptionKey();
-  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(row.nonce));
-  decipher.setAuthTag(Buffer.from(row.auth_tag));
-  const plaintext = Buffer.concat([decipher.update(Buffer.from(row.ciphertext)), decipher.final()]).toString('utf8');
-  return JSON.parse(plaintext);
+function decodeMineArchivePayload(row) {
+  // New records are plain JSON. Keep legacy AES-GCM read compatibility only
+  // for records created by older versions, if their old key is still configured.
+  const bytes = Buffer.from(row.ciphertext);
+  if (row.nonce && row.auth_tag) {
+    const configured = String(process.env.MINE_ARCHIVE_ENCRYPTION_KEY || '').trim();
+    const key = /^[a-f0-9]{64}$/i.test(configured) ? Buffer.from(configured, 'hex') : Buffer.from(configured, 'base64');
+    if (key.length !== 32) throw new Error('This legacy Mine archive record is encrypted and its old key is not configured.');
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(row.nonce));
+    decipher.setAuthTag(Buffer.from(row.auth_tag));
+    return JSON.parse(Buffer.concat([decipher.update(bytes), decipher.final()]).toString('utf8'));
+  }
+  return JSON.parse(bytes.toString('utf8'));
 }
 
 export async function archiveMineMessage({
@@ -687,11 +680,11 @@ export async function archiveMineMessage({
       bytesBase64: Buffer.from(media.bytes || []).toString('base64')
     } : null
   };
-  const encrypted = encryptMineArchivePayload(payload);
+  const plainBytes = Buffer.from(JSON.stringify(payload), 'utf8');
   const id = randomBytes(16).toString('hex');
   const at = new Date(timestamp);
   const mediaBytes = media?.bytes ? Buffer.byteLength(media.bytes) : 0;
-  const sizeBytes = encrypted.ciphertext.length + encrypted.nonce.length + encrypted.authTag.length;
+  const sizeBytes = plainBytes.length;
   const result = await pool.query(
     `INSERT INTO public.spi_tech_mine_archive
       (id, conversation_id, persona, direction, message_id, message_at, ciphertext, nonce, auth_tag, size_bytes, media_mime, media_name)
@@ -699,15 +692,14 @@ export async function archiveMineMessage({
      ON CONFLICT (conversation_id, message_id, direction) DO NOTHING
      RETURNING id`,
     [id, String(conversationId), persona, direction, String(messageId || id), Number.isNaN(at.getTime()) ? new Date() : at,
-      encrypted.ciphertext, encrypted.nonce, encrypted.authTag, sizeBytes, media?.mimeType || null, media?.fileName || null]
+      plainBytes, null, null, sizeBytes, media?.mimeType || null, media?.fileName || null]
   );
   return { saved: result.rowCount > 0, id: result.rows[0]?.id || null, sizeBytes, mediaBytes };
 }
 
 export async function getMineArchiveSummary() {
   const pool = await getPersistentStore();
-  let encryptionConfigured = false;
-  try { getMineArchiveEncryptionKey(); encryptionConfigured = true; } catch {}
+  const encryptionConfigured = false;
   if (!pool) return { configured: false, databaseConfigured: false, encryptionConfigured, totalMessages: 0, totalBytes: 0, conversations: [] };
   const result = await pool.query(`
     SELECT persona, COUNT(*)::bigint AS messages, COALESCE(SUM(size_bytes),0)::bigint AS bytes,
@@ -741,7 +733,7 @@ export async function listMineArchiveMessages({ persona = 'girlfriend', limit = 
     [persona, boundedLimit, beforeAt, beforeId]
   );
   return result.rows.map((row) => {
-    const payload = decryptMineArchivePayload(row);
+    const payload = decodeMineArchivePayload(row);
     return {
       id: row.id, persona: row.persona, direction: row.direction,
       at: row.message_at, content: payload.content || (payload.rawMessage ? JSON.stringify(payload.rawMessage).slice(0, 5000) : ''),
@@ -761,7 +753,7 @@ export async function getMineArchiveConversationContext({ conversationId, person
   if (!conversationId || !['girlfriend', 'test'].includes(persona)) return { messages: [], totalMessages: 0 };
   const pool = await getPersistentStore();
   if (!pool) return { messages: [], totalMessages: 0 };
-  // Scan the complete encrypted archive for this exact conversation/persona.
+  // Scan the complete plaintext archive for this exact conversation/persona.
   // Only a compact set is sent to the model: the opening, recent turns, and
   // semantically relevant older turns selected against the current message.
   const result = await pool.query(
@@ -773,7 +765,7 @@ export async function getMineArchiveConversationContext({ conversationId, person
   );
   const timeZoneName = String(timeZone || 'Africa/Kampala');
   const all = result.rows.map((row) => {
-    const payload = decryptMineArchivePayload(row);
+    const payload = decodeMineArchivePayload(row);
     let localTime = String(row.message_at);
     try {
       localTime = new Intl.DateTimeFormat('en-GB', {
@@ -828,7 +820,7 @@ export async function getMineArchiveMedia(id) {
     [String(id)]
   );
   if (!result.rows[0]) return null;
-  const payload = decryptMineArchivePayload(result.rows[0]);
+  const payload = decodeMineArchivePayload(result.rows[0]);
   if (!payload.media?.bytesBase64) return null;
   return {
     bytes: Buffer.from(payload.media.bytesBase64, 'base64'),
