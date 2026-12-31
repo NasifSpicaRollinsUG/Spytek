@@ -218,9 +218,11 @@ function serialize(operation) {
       storeCacheGeneration += 1;
       if (transactionContext.storeCacheRaw) {
         storeCacheRaw = transactionContext.storeCacheRaw;
+        storeCacheVersion = null;
         storeCacheAt = Date.now();
       } else {
         storeCacheRaw = null;
+        storeCacheVersion = null;
         storeCacheAt = 0;
       }
       return value;
