@@ -78,9 +78,7 @@ test('Status format remains a model decision between text, image or skip', () =>
 });
 
 test('planner accepts fenced JSON and rejects arrays or unsupported actions', () => {
-  const result = parseAutonomyDecision('```json
-{"action":"none"}
-```');
+  const result = parseAutonomyDecision('```json\\n{"action":"none"}\\n```');
   assert.deepEqual(result, { action: 'none', text: '', prompt: '' });
   assert.equal(parseAutonomyDecision('[]'), null);
   assert.equal(parseAutonomyDecision('{"action":"private_broadcast","text":"hello there"}'), null);
