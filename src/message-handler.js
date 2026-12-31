@@ -90,7 +90,7 @@ import { learnExplicitMemberFacts, recordMemberCommunicationSample, getMemberSoc
 
 const prefix = process.env.BOT_PREFIX || '!';
 const personalizationResetConfirmations = createMemoryResetConfirmations();
-const GIRLFRIEND_QUICK_GUIDE = 'Chat naturally, ask me about Spica, or type !guide for help. You can pause me anytime with !mine off.';
+const GIRLFRIEND_QUICK_GUIDE = 'Chat naturally, ask me about Spica, type !guide for help, or say “show my personalization” to review what I have learned. Say “forget my personalization” to clear it after confirmation. You can pause me anytime with !mine off.';
 
 // Privacy-safe diagnostics: log JID types only, never phone numbers or raw identifiers.
 const jidKind = (value) => {
