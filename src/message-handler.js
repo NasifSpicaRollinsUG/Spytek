@@ -1,4 +1,5 @@
 import { learnFromGroupMessage } from './learning.js';
+import { clearStatusUpdates, formatRecentStatusUpdates, getRecentStatusUpdates } from './status-intelligence.js';
 import { isPersonalLearningOwnerMessage, learnPersonalStyleFromMessage, normalizeLearningNumber } from './personal-learning.js';
 import {
   containsLink,
@@ -969,6 +970,17 @@ async function handleMessageInternal(sock, message) {
         botLid: jidKind(sock.user?.lid)
       }));
       const ownerCommandText = privateText.startsWith(prefix) ? privateText.slice(prefix.length).trim() : conversationalOwnerRequest.command;
+      const statusCommand = ownerCommandText.match(/^statuses(?:\s+(clear|help))?$/i);
+      if (statusCommand) {
+        if (statusCommand[1]?.toLowerCase() === 'clear') {
+          await clearStatusUpdates();
+          await sock.sendMessage(replyJid, { text: 'The locally retained WhatsApp Status list has been cleared.' });
+        } else {
+          const records = await getRecentStatusUpdates({ limit: 20 });
+          await sock.sendMessage(replyJid, { text: formatRecentStatusUpdates(records) });
+        }
+        return;
+      }
       if (isOwner && await handlePersonalVaultOwnerCommand(sock, replyJid, ownerCommandText, privateAliases)) return;
       if (/^mine\s+pairing(?:\s+(?:show|status))?$/i.test(ownerCommandText)) {
         const pairingSettings = await getBotSettings();

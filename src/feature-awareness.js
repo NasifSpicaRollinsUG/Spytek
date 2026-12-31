@@ -29,6 +29,15 @@ export const VERIFIED_FEATURE_CAPABILITIES = Object.freeze([
     ]
   },
   {
+    area: 'WhatsApp Status intelligence',
+    status: 'available in this release',
+    facts: [
+      'The verified owner can list eligible personal and group Status updates received by the linked WhatsApp account with !statuses and clear the list with !statuses clear.',
+      'Status text and captions are retained for no longer than 24 hours and are kept separate from chat archives, Abbie and Mine memories, and general learning.',
+      'Status media is not downloaded; Spytek does not automatically mark statuses as read, react, reply, or bypass WhatsApp audience and privacy settings.'
+    ]
+  },
+  {
     area: 'Feature awareness',
     status: 'available in this release',
     facts: [

@@ -31,6 +31,7 @@ import { generateMineProactiveMessage } from './brain.js';
 import { findOwnerPrivateChatJid, processOwnerGreeting, recordOwnerActivity } from './owner-greetings.js';
 import { processDueSuspensions } from './moderation.js';
 import { processGroupIntelligenceSchedules } from './group-intelligence.js';
+import { isWhatsAppStatusMessage, purgeExpiredStatusUpdates, saveStatusUpdate, updateStatusMute } from './status-intelligence.js';
 
 const makeWASocket =
   typeof baileys.default === 'function'
@@ -56,8 +57,8 @@ if (!useMultiFileAuthState || !fetchLatestWaWebVersion) {
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const APP_VERSION = '0.1.36';
-const RELEASE_REVISION = 'REV-020-LOCAL-MODEL-BENCHMARK';
+const APP_VERSION = '0.1.39';
+const RELEASE_REVISION = 'REV-021-WHATSAPP-STATUS-INTELLIGENCE';
 
 const phoneNumber = (process.env.WHATSAPP_PHONE_NUMBER || '').replace(/\D/g, '');
 const isValidPairingPhoneNumber = /^[0-9]{7,15}$/.test(phoneNumber);
@@ -116,7 +117,7 @@ app.get('/health', (req, res) => {
     service: 'Spytek',
     appVersion: APP_VERSION,
     revision: RELEASE_REVISION,
-    baileysVersion: '7.1.1',
+    baileysVersion: '7.3.1',
     releaseTrack: 'experimental',
     gitSha: process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT_SHA || null,
     deployId: process.env.RENDER_DEPLOY_ID || null,
@@ -161,6 +162,24 @@ registerDashboardRoutes(
 const server = app.listen(PORT, () => {
   console.log(`Spytek server listening on port ${PORT}`);
   void recordSpiTechEvent({ eventType: 'bot_started', scope: 'system', outcome: 'started', component: 'runtime' });
+});
+
+let statusCleanupRunning = false;
+const statusCleanupTimer = setInterval(async () => {
+  if (statusCleanupRunning || shuttingDown) return;
+  statusCleanupRunning = true;
+  try {
+    const removed = await purgeExpiredStatusUpdates();
+    if (removed) console.info('Spytek Status Intelligence expired ' + removed + ' old Status record(s).');
+  } catch (error) {
+    recordRuntimeError('Status retention cleanup', error);
+  } finally {
+    statusCleanupRunning = false;
+  }
+}, 5 * 60 * 1000);
+statusCleanupTimer.unref?.();
+void purgeExpiredStatusUpdates().catch((error) => {
+  console.warn('Initial Status retention cleanup failed:', error.message);
 });
 
 // Resume 24-hour suspensions from persistent storage after deploys/restarts.
@@ -640,24 +659,31 @@ async function startWhatsApp() {
     });
 
     currentSock.ev.on('messages.upsert', async ({ messages, type }) => {
-      if (sock !== currentSock || type !== 'notify') return;
+      if (sock !== currentSock) return;
 
-      const incoming = messages.filter(
-        (message) => !message.key?.fromMe
-      );
+      const incoming = messages.filter((message) => !message.key?.fromMe);
+      const statusUpdates = incoming.filter(isWhatsAppStatusMessage);
+      for (const status of statusUpdates) {
+        void saveStatusUpdate(status).catch((error) => {
+          console.warn('WhatsApp Status capture failed:', error.message);
+        });
+      }
 
-      if (incoming.length === 0) return;
+      // Statuses have their own isolated path. Never send them to chat handling,
+      // conversation archives, presence updates or automatic read receipts.
+      const chatMessages = incoming.filter((message) => !isWhatsAppStatusMessage(message));
+      if (type !== 'notify' || chatMessages.length === 0) return;
 
       lastIncomingMessageAt = new Date().toISOString();
 
       console.log(
-        `WhatsApp delivered ${incoming.length} incoming message(s).`
+        `WhatsApp delivered ${chatMessages.length} incoming chat message(s).`
       );
 
       // Dispatch separate chats concurrently. handleMessage applies a per-chat
       // FIFO queue, so messages within each chat stay ordered while a slow
       // owner-only Mine simulation cannot stall the girlfriend's live chat.
-      await Promise.all(incoming.map(async (message) => {
+      await Promise.all(chatMessages.map(async (message) => {
         void queueCloudMemoryMessage(createIncomingMessageArchiveRecord(message))
           .catch((archiveError) => console.warn('Incoming cloud archive queue failed:', archiveError.message));
         const chatJid = message.key?.remoteJid;
@@ -694,6 +720,23 @@ async function startWhatsApp() {
           }
         }
       }));
+    });
+
+    currentSock.ev.on('messaging-history.set', ({ statuses = [] }) => {
+      if (sock !== currentSock || !Array.isArray(statuses)) return;
+      for (const status of statuses) {
+        if (status?.ignore || !isWhatsAppStatusMessage(status)) continue;
+        void saveStatusUpdate(status).catch((error) => {
+          console.warn('Synced WhatsApp Status capture failed:', error.message);
+        });
+      }
+    });
+
+    currentSock.ev.on('status-mute.update', (update) => {
+      if (sock !== currentSock) return;
+      void updateStatusMute(update).catch((error) => {
+        console.warn('WhatsApp Status mute preference update failed:', error.message);
+      });
     });
 
     currentSock.ev.on('group-participants.update', async (update) => {
