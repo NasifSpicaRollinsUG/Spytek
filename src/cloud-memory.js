@@ -209,10 +209,19 @@ async function objectStorage(method, key, body = null, requestedProvider = null)
   const signature = mac(kSigning, toSign, 'hex');
   const authorization = 'AWS4-HMAC-SHA256 Credential=' + c.access + '/' + scope + ', SignedHeaders=' + signed + ', Signature=' + signature;
   const url = c.endpoint.origin + uri;
-  const response = await fetch(url, {
-    method, headers: { 'x-amz-date': date, 'x-amz-content-sha256': payloadHash, authorization, ...(method === 'PUT' ? { 'content-type': 'application/octet-stream' } : {}) },
-    body: method === 'PUT' ? payload : undefined, signal: AbortSignal.timeout(30000)
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      method, headers: { 'x-amz-date': date, 'x-amz-content-sha256': payloadHash, authorization, ...(method === 'PUT' ? { 'content-type': 'application/octet-stream' } : {}) },
+      body: method === 'PUT' ? payload : undefined, signal: AbortSignal.timeout(30000)
+    });
+  } catch (error) {
+    if (c.provider === 'tigris') {
+      tigrisPausedUntil = Date.now() + TIGRIS_SERVER_FAILURE_COOLDOWN_MS;
+      tigrisPauseReason = error?.name === 'TimeoutError' ? 'Request timed out' : (error?.message || 'Network error');
+    }
+    throw error;
+  }
   if (!response.ok) {
     const responseText = await response.text().catch(() => '');
     const code = responseText.match(new RegExp('<Code>([^<]+)</Code>', 'i'))?.[1] || '';
