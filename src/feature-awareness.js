@@ -81,6 +81,11 @@ export async function trackFeatureAwarenessUser(value, now = Date.now()) {
   return true;
 }
 
+export async function setGlobalFeatureAnnouncementsEnabled(enabled) {
+  await updateBotSettings((current) => ({ ...current, featureAnnouncementsEnabled: Boolean(enabled) }));
+  return Boolean(enabled);
+}
+
 export async function setFeatureAwarenessOptOut(value, optedOut) {
   const jid = normalizeJid(value);
   if (!jid) return false;
@@ -108,15 +113,15 @@ async function runAnnouncementCycle(sock, { now, activeWithinMs }) {
   if (!sock || typeof sock.sendMessage !== 'function') return { sent: 0, skipped: 0 };
   const settings = await getBotSettings();
   const users = Array.isArray(settings.featureAwarenessUsers) ? settings.featureAwarenessUsers : [];
+  if (settings.featureAnnouncementsEnabled === false) return { sent: 0, skipped: users.length };
   const eligible = users.filter((user) => {
     const jid = normalizeJid(user?.jid);
     return jid && !user.optedOut && user.announcedReleaseId !== FEATURE_AWARENESS_RELEASE_ID &&
       Number.isFinite(Number(user.lastSeenAt)) && now - Number(user.lastSeenAt) <= activeWithinMs;
   });
   if (!eligible.length) return { sent: 0, skipped: users.length };
-  // Generate one evidence-based announcement, then deliver that same verified
-  // release message to each eligible user. Never generate per-user private content
-  // for a broadcast or include one user's profile in another user's message.
+  // Deliver the short release alert separately to each eligible private chat.
+  // Detailed capability information remains available only when that user asks !updates.
   const batch = eligible.slice(0, 25);
   const announcement = await generateFeatureAwarenessMessage({
     conversationId: 'release-announcement',
@@ -129,6 +134,10 @@ async function runAnnouncementCycle(sock, { now, activeWithinMs }) {
   for (const user of batch) {
     const jid = normalizeJid(user?.jid);
     const latest = await getBotSettings();
+    if (latest.featureAnnouncementsEnabled === false) {
+      skipped += batch.length - sent - skipped;
+      break;
+    }
     const current = (latest.featureAwarenessUsers || []).find((item) => normalizeJid(item?.jid) === jid);
     if (!current || current.optedOut || current.announcedReleaseId === FEATURE_AWARENESS_RELEASE_ID) {
       skipped += 1;

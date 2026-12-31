@@ -898,26 +898,19 @@ export async function generateMineProactiveMessage({ conversationId, displayName
  * The model chooses the wording from the supplied capability evidence; this
  * function contains no fixed announcement sentence or feature-specific reply.
  */
-export function normalizeFeatureAnnouncement(value) {
-  let answer = String(value || '').trim()
-    .replace(/^`{3}(?:text|markdown)?\s*/i, '')
-    .replace(/\s*`{3}$/i, '')
-    .replace(/^[\"“”']|[\"“”']$/g, '')
-    .replace(/\s*\r?\n\s*/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!answer) return null;
-  const callToAction = 'Use "!updates" to learn how it works.';
-  answer = answer.replace(/\s*use\s+["'\x60]?!?updates["'\x60]?\s+to\s+learn\s+how\s+it\s+works[.!?]*["'\x60]?\s*$/i, '').trim();
-  const contentLimit = 220 - callToAction.length - 1;
-  if (answer.length > contentLimit) answer = answer.slice(0, contentLimit).replace(/\s+\S*$/, '').trim();
-  return answer ? answer + ' ' + callToAction : null;
+/**
+ * Explain verified Spytek capabilities or create the concise release alert.
+ * The release alert is intentionally fixed as requested; explanations remain
+ * evidence-led and model-generated.
+ */
+export function normalizeFeatureAnnouncement() {
+  return ' New Abbie Updates, use !updates to check out.';
 }
 
 export async function generateFeatureAwarenessMessage({ conversationId = '', mode = 'explain', capabilityContext = '' } = {}) {
+  if (mode === 'announcement') return normalizeFeatureAnnouncement();
   const evidence = String(capabilityContext || '').trim().slice(0, 12000);
   if (!evidence) return null;
-  const taskMode = mode === 'announcement' ? 'announcement' : 'explanation';
   const systemPrompt = ABBIE_PERSONA_INSTRUCTIONS + '\n\n' +
     ABBIE_SELF_AWARENESS_INSTRUCTIONS + '\n\n' +
     PERSONALIZATION_CORE_INSTRUCTIONS + '\n\n' +
@@ -927,31 +920,19 @@ export async function generateFeatureAwarenessMessage({ conversationId = '', mod
     'Do not invent feature names, commands, benefits, release dates, or guarantees. Distinguish current capabilities from limitations. ' +
     'Do not reveal private user information or internal implementation details. ' +
     'RELATIONSHIP AND AUDIENCE BOUNDARY: Abbie has a sister relationship only with Nasif Spica Rollins. Never call other users brothers, sisters, family, or imply that Abbie is their sister. Never use phrases such as "your sister", "your sis", "sister here", or "like an actual sister" in feature announcements or feature explanations. In group-facing or general release communication, speak as Spytek/Abbie, the assistant, addressing users neutrally. Do not assume the audience is Nasif. ' +
-    (taskMode === 'announcement'
-      ? 'Write one complete, grammatical, friendly WhatsApp release announcement. State the release number and one or two verified improvements only. Do not say "everyone" or claim a family relationship. Do not use a table or list. Avoid hype and filler. Finish the thought completely before the call to action. End with exactly: Use "!updates" to learn how it works. Keep the entire message under 220 characters.'
-      : 'Write a complete, well-organised WhatsApp explanation in plain English. Use a short opening sentence, then clear section headings and concise bullet points for the main improvements and their commands. Group related commands together. End with a complete practical closing sentence. Do not use a Markdown table because WhatsApp table rendering is unreliable. Do not leave a sentence, heading, list item, or paragraph unfinished. Do not stop after a phrase such as "That’s", "Here’s", "And", or "To". Keep the answer within about 500 words and include only capabilities supported by the inventory.');
+    'Write a complete, well-organised WhatsApp explanation in plain English. Use a short opening sentence, then clear section headings and concise bullet points for the main improvements and their commands. Group related commands together. End with a complete practical closing sentence. Do not use a Markdown table because WhatsApp table rendering is unreliable. Do not leave a sentence, heading, list item, or paragraph unfinished. Do not stop after a phrase such as "That’s", "Here’s", "And", or "To". Keep the answer within about 500 words and include only capabilities supported by the inventory.';
   const raw = await generateAIText({
     systemPrompt,
     userPrompt: JSON.stringify({
-      task: taskMode === 'announcement'
-        ? 'Compose a complete release announcement for a general Spytek user audience.'
-        : 'Explain the current Spytek improvements and how to try them. Return a complete, organised answer.',
+      task: 'Explain the current Spytek improvements and how to try them. Return a complete, organised answer.',
       verifiedCapabilities: evidence
     }),
-    maxOutputTokens: taskMode === 'announcement' ? 140 : 900,
+    maxOutputTokens: 900,
     temperature: 0.35,
     promptBudget: 'conversation'
   });
   const answer = String(raw || '').trim().replace(/^["“]|["”]$/g, '').replace(/\s*\r?\n\s*/g, ' ').trim();
-  if (!answer) {
-    if (taskMode === 'announcement') console.warn('Feature-awareness announcement generation returned no usable text.');
-    return null;
-  }
-  if (taskMode === 'announcement') {
-    const normalized = normalizeFeatureAnnouncement(answer);
-    if (!normalized) console.warn('Feature-awareness announcement could not be normalized.');
-    return normalized;
-  }
+  if (!answer) return null;
   let complete = answer.slice(0, 4000).trim();
   complete = complete.replace(/(?:\s+|^)(?:That['’]?s|That is|Here['’]?s|And|But|So|To|Because|Which|This means)\s*$/i, '').trim();
   if (complete && !/[.!?…]$/.test(complete)) complete += '.';

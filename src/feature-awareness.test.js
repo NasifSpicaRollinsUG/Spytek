@@ -22,9 +22,6 @@ test('feature announcement cycle safely skips when no WhatsApp socket is availab
   assert.deepEqual(await processFeatureAwarenessAnnouncements(null), { sent: 0, skipped: 0 });
 });
 
-test('feature announcement normalization tolerates harmless model formatting differences', () => {
-  const result = normalizeFeatureAnnouncement('✨ Spytek has improved its personalised understanding.\nUse !updates to learn how it works!');
-  assert.equal(result, '✨ Spytek has improved its personalised understanding. Use "!updates" to learn how it works.');
-  assert.equal(normalizeFeatureAnnouncement('```text\nNew improvements are ready!\n```'), 'New improvements are ready! Use "!updates" to learn how it works.');
-  assert.equal(normalizeFeatureAnnouncement('   '), null);
+test('feature announcement uses the exact short release alert', () => {
+  assert.equal(normalizeFeatureAnnouncement(), ' New Abbie Updates, use !updates to check out.');
 });
