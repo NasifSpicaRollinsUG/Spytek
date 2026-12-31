@@ -321,7 +321,6 @@ export async function flushCloudMemoryArchive({ limit = 200 } = {}) {
   return uploaded;
 }
 export function getCloudMemoryConfigurationStatus(env = process.env) {
-  const key = parseCloudMemoryKey(env.CLOUD_MEMORY_ENCRYPTION_KEY);
   const requested = String(env.CLOUD_MEMORY_PROVIDER || '').trim().toLowerCase();
   const hasLegacyS3 = ['CLOUD_MEMORY_S3_ACCESS_KEY_ID', 'CLOUD_MEMORY_S3_SECRET_ACCESS_KEY', 'CLOUD_MEMORY_S3_BUCKET',
     'CLOUD_MEMORY_S3_ENDPOINT', 'CLOUD_MEMORY_S3_REGION', 'TIGRIS_ACCESS_KEY_ID', 'TIGRIS_SECRET_ACCESS_KEY',
@@ -349,7 +348,6 @@ export async function getCloudMemoryStatus() {
     provider: configuration.provider,
     missing: configuration.missing,
     databaseConfigured: Boolean(process.env.DATABASE_URL),
-    encryptionConfigured: false,
     queueAvailable: isCloudMemoryQueueAvailable(),
     pendingMessages: 0,
     pendingBytes: 0,
@@ -507,7 +505,7 @@ export async function getFastCloudMemoryContext({ conversationId, query = '', li
   const records = [];
   for (const row of rows.rows) {
     try {
-      const record = decodePendingRecord(row.ciphertext, c.key);
+      const record = decodePendingRecord(row.ciphertext);
       if (record.scope !== 'private' || String(record.conversationId || '').toLowerCase() !== conversationId.toLowerCase()) continue;
       records.push(record);
     } catch (error) {
