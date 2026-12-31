@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createStatusAudienceTracker } from './status-audience.js';
-import { resolveStatusAudience } from '@whiskeysockets/baileys';
+import { createStatusAudienceTracker, resolveCurrentStatusAudience } from './status-audience.js';
 
 const first = '256700000001@s.whatsapp.net';
 const second = '256700000002@s.whatsapp.net';
@@ -90,7 +89,7 @@ test('uses Baileys real resolver for My contacts and My contacts except', () => 
   const excludedLid = 'contact-two@lid';
   const ownerPn = '256700000099@s.whatsapp.net';
   const ownerLid = 'owner-account@lid';
-  const tracker = createStatusAudienceTracker({ resolveAudience: resolveStatusAudience });
+  const tracker = createStatusAudienceTracker({ resolveAudience: resolveCurrentStatusAudience });
 
   tracker.recordPrivacy({ mode: 2, userJid: [], customLists: [] }); // CONTACTS
   tracker.beginFullContactSync();
@@ -120,7 +119,7 @@ test('identity mappings cannot add a non-contact to My contacts', () => {
   const savedLid = 'saved-contact@lid';
   const chatOnlyPn = '256700000022@s.whatsapp.net';
   const chatOnlyLid = 'chat-only-person@lid';
-  const tracker = createStatusAudienceTracker({ resolveAudience: resolveStatusAudience });
+  const tracker = createStatusAudienceTracker({ resolveAudience: resolveCurrentStatusAudience });
 
   tracker.recordPrivacy({ mode: 2, userJid: [], customLists: [] });
   tracker.beginFullContactSync();
