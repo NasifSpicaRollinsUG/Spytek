@@ -4,7 +4,6 @@ import { getGroupActivityOverview } from './group-intelligence.js';
 import { requestCloudflareImage } from './image-generation.js';
 import { createVoiceNote } from './voice.js';
 
-const STATUS_JID = 'status@broadcast';
 const CYCLE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const GROUP_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const MAX_STATUS_POSTS_PER_DAY = 2;
