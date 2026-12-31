@@ -887,6 +887,51 @@ export async function generateMineProactiveMessage({ conversationId, displayName
   }
 }
 
+
+/**
+ * Explain verified Spytek capabilities or create a concise release announcement.
+ * The model chooses the wording from the supplied capability evidence; this
+ * function contains no fixed announcement sentence or feature-specific reply.
+ */
+export async function generateFeatureAwarenessMessage({ conversationId = '', mode = 'explain', capabilityContext = '' } = {}) {
+  const evidence = String(capabilityContext || '').trim().slice(0, 12000);
+  if (!evidence) return null;
+  const taskMode = mode === 'announcement' ? 'announcement' : 'explanation';
+  const systemPrompt = ABBIE_PERSONA_INSTRUCTIONS + '\n\n' +
+    ABBIE_SELF_AWARENESS_INSTRUCTIONS + '\n\n' +
+    PERSONALIZATION_CORE_INSTRUCTIONS + '\n\n' +
+    'FEATURE AWARENESS REASONING CONTRACT:\n' +
+    'Treat the capability inventory as the only authoritative evidence about current features. ' +
+    'Reason about what is relevant to the user before answering. Do not claim planned, unmerged, unavailable, or unverified capabilities are live. ' +
+    'Do not invent feature names, commands, benefits, release dates, or guarantees. Distinguish current capabilities from limitations. ' +
+    'Do not reveal private user information or internal implementation details. ' +
+    'Never use a fixed announcement template; generate wording from the evidence and the current context. ' +
+    (taskMode === 'announcement'
+      ? 'Create one very short, friendly WhatsApp announcement line about the most useful verified improvement(s). End with exactly: Use "!updates" to learn how it works. Keep the whole message under 220 characters.'
+      : 'Explain the currently available improvements in simple language, with practical commands only when supported by the inventory. Keep the answer concise and invite a specific follow-up only if needed.');
+  const raw = await generateAIText({
+    systemPrompt,
+    userPrompt: JSON.stringify({
+      task: taskMode === 'announcement'
+        ? 'Compose the release announcement for this user.'
+        : 'Explain the current Spytek improvements and how to try them.',
+      userConversation: String(conversationId || '').slice(0, 180),
+      verifiedCapabilities: evidence
+    }),
+    maxOutputTokens: taskMode === 'announcement' ? 100 : 320,
+    temperature: 0.55,
+    promptBudget: 'conversation'
+  });
+  const answer = String(raw || '').trim().replace(/^["“]|["”]$/g, '').trim();
+  if (!answer) return null;
+  if (taskMode === 'announcement') {
+    if (answer.length > 220 || !/Use ["']?!updates["']? to learn how it works\.?$/i.test(answer)) return null;
+  } else if (answer.length > 1600) {
+    return answer.slice(0, 1600);
+  }
+  return answer;
+}
+
 export async function summarizeNewsWithAI(prompt) {
   const settings = await getBotSettings();
   const mode = ['auto', 'groq', 'gemini'].includes(settings.aiMode) ? settings.aiMode : 'auto';
