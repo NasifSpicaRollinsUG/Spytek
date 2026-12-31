@@ -849,6 +849,44 @@ export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens
   return null;
 }
 
+/**
+ * Generate an optional Mine proactive message through her private reasoning path.
+ * This does not create a synthetic incoming turn, update memory, or touch Abbie.
+ */
+export async function generateMineProactiveMessage({ conversationId, displayName, preferences = [], emojiPreference = 'off' } = {}) {
+  const scopeKey = deriveHumanMirrorScopeKey({ conversationId, scope: 'private', persona: 'mine' });
+  if (!scopeKey) return null;
+  const mirror = await getHumanMirrorState(scopeKey).catch((error) => {
+    console.warn('Mine proactive personalization lookup unavailable:', error.message);
+    return null;
+  });
+  const systemPrompt = minePrivateInstructions({
+    displayName,
+    preferences: Array.isArray(preferences) ? preferences : [],
+    emojiPreference
+  }) + '\n\n' + PERSONALIZATION_CORE_INSTRUCTIONS + '\n\n' + formatHumanMirrorContext(mirror || createEmptyHumanMirrorState()) +
+    '\n\nPROACTIVE MESSAGE DECISION:\n' +
+    'This is an optional outbound turn, not a reply to a new message. Decide independently whether a message is genuinely useful and welcome from the available evidence. Do not infer feelings from silence or elapsed time. Do not send merely because a schedule window opened. Never create urgency, guilt, jealousy, obligation, or pressure to reply. Do not pretend to have a body, current physical state, or real-world activity. Do not invent events, promises, memories, or current feelings for Spica. If no specific, appropriate reason is supported, choose send=false. Keep any message natural and brief. Return JSON only: {"send":true,"message":"..."} or {"send":false,"message":""}. Do not include analysis or private profile details in the outgoing message.';
+  const raw = await generateAIText({
+    systemPrompt,
+    userPrompt: 'Consider whether a brief optional message is appropriate now. Use only the supplied private context. If the evidence does not justify a message, decline to send.',
+    maxOutputTokens: 180,
+    temperature: 0.75,
+    jsonMode: true,
+    promptBudget: 'conversation'
+  });
+  if (!raw) return null;
+  try {
+    const decision = JSON.parse(String(raw).trim());
+    if (decision.send !== true || typeof decision.message !== 'string') return null;
+    const message = decision.message.trim();
+    if (!message || message.length > 500 || /\\[[^\\]]+\\]|<[^>]+>/.test(message)) return null;
+    return message;
+  } catch {
+    return null;
+  }
+}
+
 export async function summarizeNewsWithAI(prompt) {
   const settings = await getBotSettings();
   const mode = ['auto', 'groq', 'gemini'].includes(settings.aiMode) ? settings.aiMode : 'auto';
