@@ -41,11 +41,11 @@ export function resolveCurrentStatusAudience(setting, options = {}) {
     const lid = normalizeUserJid(pair?.lid);
     if (!isPnJid(pn) || !isLidJid(lid)
       || (aliases.has(pn) && aliases.get(pn) !== lid)
-      || (aliases.has(lid) && aliases.get(lid) !== lid)) {
+      || (aliases.has(lid) && aliases.get(lid) !== pn)) {
       throw new Error('The current WhatsApp LID/phone mapping snapshot is incomplete or ambiguous.');
     }
     aliases.set(pn, lid);
-    aliases.set(lid, lid);
+    aliases.set(lid, pn);
   }
 
   const resolveJids = (jids) => {
