@@ -1,0 +1,128 @@
+import { getBotSettings, updateBotSettings } from './store.js';
+import { generateFeatureAwarenessMessage } from './brain.js';
+import packageJson from '../package.json' with { type: 'json' };
+
+export const FEATURE_AWARENESS_RELEASE_ID = String(packageJson.version || 'unknown');
+
+export const VERIFIED_FEATURE_CAPABILITIES = Object.freeze([
+  {
+    area: 'Personal understanding',
+    status: 'available in this release',
+    facts: [
+      'Abbie can adapt explanations, examples, pacing and communication to evidence-backed preferences and current context.',
+      'Users can inspect their private personalization profile with !personalization show.',
+      'Users can request a private personalization reset with !personalization clear and confirm it with !personalization confirm; !personalization cancel cancels the request.',
+      'Tentative hypotheses are kept distinct from confirmed observations and are not presented as facts.'
+    ]
+  },
+  {
+    area: 'Identity and privacy',
+    status: 'available in this release',
+    facts: [
+      'Abbie and Mine keep separate identities and private memory scopes.',
+      'Group participant personalization is scoped to the individual participant and the current group.',
+      'Users can ask questions about available features with !updates.'
+    ]
+  },
+  {
+    area: 'Feature awareness',
+    status: 'available in this release',
+    facts: [
+      'Abbie can explain the currently recorded capability inventory in response to !updates.',
+      'New release announcements are generated from the verified capability inventory rather than fixed announcement wording.'
+    ]
+  }
+]);
+
+export function formatVerifiedFeatureContext() {
+  return [
+    'VERIFIED SPYTEK CAPABILITY INVENTORY',
+    'Release: ' + FEATURE_AWARENESS_RELEASE_ID,
+    ...VERIFIED_FEATURE_CAPABILITIES.map((item) =>
+      item.area + ' (' + item.status + '):\n' + item.facts.map((fact) => '- ' + fact).join('\n')
+    )
+  ].join('\n\n');
+}
+
+function normalizeJid(value) {
+  const jid = String(value || '').trim().toLowerCase().replace(/:\\d+(?=@)/, '');
+  return jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid') ? jid : '';
+}
+
+export async function trackFeatureAwarenessUser(value, now = Date.now()) {
+  const jid = normalizeJid(value);
+  if (!jid) return false;
+  await updateBotSettings((current) => {
+    const users = Array.isArray(current.featureAwarenessUsers) ? current.featureAwarenessUsers : [];
+    const existing = users.find((item) => normalizeJid(item?.jid) === jid);
+    const next = users.filter((item) => normalizeJid(item?.jid) !== jid);
+    next.push({
+      jid,
+      lastSeenAt: now,
+      optedOut: Boolean(existing?.optedOut),
+      announcedReleaseId: existing?.announcedReleaseId || null
+    });
+    return { ...current, featureAwarenessUsers: next.slice(-2000) };
+  });
+  return true;
+}
+
+export async function setFeatureAwarenessOptOut(value, optedOut) {
+  const jid = normalizeJid(value);
+  if (!jid) return false;
+  await trackFeatureAwarenessUser(jid);
+  await updateBotSettings((current) => ({
+    ...current,
+    featureAwarenessUsers: (current.featureAwarenessUsers || []).map((item) =>
+      normalizeJid(item?.jid) === jid ? { ...item, optedOut: Boolean(optedOut) } : item
+    )
+  }));
+  return true;
+}
+
+export async function getFeatureUpdatesReply({ conversationId, mode = 'explain' } = {}) {
+  return generateFeatureAwarenessMessage({
+    conversationId,
+    mode,
+    capabilityContext: formatVerifiedFeatureContext()
+  });
+}
+
+export async function processFeatureAwarenessAnnouncements(sock, { now = Date.now(), activeWithinMs = 90 * 24 * 60 * 60 * 1000 } = {}) {
+  if (!sock || typeof sock.sendMessage !== 'function') return { sent: 0, skipped: 0 };
+  const settings = await getBotSettings();
+  const users = Array.isArray(settings.featureAwarenessUsers) ? settings.featureAwarenessUsers : [];
+  let sent = 0;
+  let skipped = 0;
+  for (const user of users) {
+    const jid = normalizeJid(user?.jid);
+    if (!jid || user.optedOut || user.announcedReleaseId === FEATURE_AWARENESS_RELEASE_ID ||
+        !Number.isFinite(Number(user.lastSeenAt)) || now - Number(user.lastSeenAt) > activeWithinMs) {
+      skipped += 1;
+      continue;
+    }
+    const announcement = await generateFeatureAwarenessMessage({
+      conversationId: jid,
+      mode: 'announcement',
+      capabilityContext: formatVerifiedFeatureContext()
+    });
+    if (!announcement) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      await sock.sendMessage(jid, { text: announcement });
+      await updateBotSettings((current) => ({
+        ...current,
+        featureAwarenessUsers: (current.featureAwarenessUsers || []).map((item) =>
+          normalizeJid(item?.jid) === jid ? { ...item, announcedReleaseId: FEATURE_AWARENESS_RELEASE_ID } : item
+        )
+      }));
+      sent += 1;
+    } catch (error) {
+      console.warn('Feature-awareness announcement delivery failed:', error.message);
+      skipped += 1;
+    }
+  }
+  return { sent, skipped };
+}
