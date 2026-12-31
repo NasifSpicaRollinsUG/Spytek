@@ -78,7 +78,8 @@ function getAuthorAliases(message) {
     message?.key?.participant,
     message?.key?.participantAlt,
     message?.key?.participantPn,
-    message?.key?.senderPn
+    message?.key?.senderPn,
+    String(message?.key?.remoteJid || '').endsWith('@g.us') ? message.key.remoteJid : ''
   ].map(normalizeAuthor).filter(Boolean);
 }
 
@@ -92,7 +93,7 @@ export function createStatusRecord(message = {}, now = Date.now()) {
   const expiresAtMs = createdAtMs + STATUS_RETENTION_MS;
   if (expiresAtMs <= now || createdAtMs > now + 5 * 60 * 1000) return null;
 
-  const authorId = String(message.key?.participant || message.key?.remoteJid || '').trim();
+  const authorId = String(message.key?.participant || message.key?.participantPn || message.key?.senderPn || '').trim();
   if (!authorId) return null;
 
   const id = String(message.key?.id || [authorId, createdAtMs, kind].join(':'));
