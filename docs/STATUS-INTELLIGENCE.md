@@ -13,7 +13,7 @@ These commands are available only in the verified owner's private chat. Status c
 
 ## Mandatory automatic reactions and private replies
 
-For every eligible personal or group Status that reaches the linked account, Abbie is instructed to select an emoji reaction. For personal Statuses, she may also send a short private reply when appropriate. A private reply never replaces the required reaction. Group Statuses receive reactions only; Spytek does not post comments or replies into the group.
+For every eligible personal or group Status that reaches the linked account, Abbie is instructed to select an emoji reaction. For personal Statuses, she may also send a short private reply when appropriate. That reply is sent as a WhatsApp quoted reply to the original Status, using the original Status message key and content so WhatsApp can display its reply indicator and available preview/thumbnail. Spytek does not send a standalone chat message when the original quote context is unavailable; it skips the optional reply instead. A private reply never replaces the required reaction. Group Statuses receive reactions only; Spytek does not post comments or replies into the group.
 
 Supported Status content includes text, image, video, animated GIF, audio/voice, document and sticker message types when Baileys delivers them. Text and captions inform the AI decision. When no caption or text is available, Abbie knows only the media type and must not pretend to have viewed or heard the media or invent its contents.
 
@@ -36,6 +36,7 @@ Baileys 7.3.1 documents Status reactions and Status publishing, but does not exp
 - Status author, Status type, message time and expiry.
 - Text content and media captions, when supplied by WhatsApp.
 - Media type and the minimum original message key fields required to react.
+- For personal Statuses only, a quote-compatible snapshot of the original message (capped at 256 KiB) so a private reply can be attached to the Status. This stores message metadata and any thumbnail already supplied by WhatsApp; it does not download the original media file.
 - Whether an interaction was processed and whether a reaction/reply succeeded.
 
 Records expire after 24 hours and are capped at 100 items. Status content is kept separate from chats, Abbie/Mine personalization and general learning. Status reaction messages are excluded from the outgoing cloud chat archive. Private replies are ordinary private messages and follow the existing private-chat archive policy.
@@ -47,7 +48,7 @@ The list is stored in the existing Spytek settings record in Neon. !statuses cle
 - WhatsApp audience/privacy settings and linked-device delivery determine which Statuses Spytek can receive.
 - Media is not downloaded or visually/acoustically analysed, even when it is under the 2 MiB ceiling.
 - A reaction cannot be guaranteed when WhatsApp, the linked session, network or AI provider is unavailable.
-- Automatic replies are private messages, not public comments.
+- Automatic personal-Status replies are private WhatsApp messages quoted against the original Status, not public comments. The preview depends on the content and thumbnail WhatsApp supplied; no media is downloaded to manufacture a preview.
 - Native reposting remains a manual WhatsApp action.
 
 ## Deployment requirement for the WhatsApp session lock
