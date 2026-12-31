@@ -215,7 +215,7 @@ async function objectStorage(method, key, body = null, requestedProvider = null)
   });
   if (!response.ok) {
     const responseText = await response.text().catch(() => '');
-    const code = responseText.match(/<Code>([^<]+)<\\/Code>/i)?.[1] || '';
+    const code = responseText.match(/<Code>([^<]+)<\/Code>/i)?.[1] || '';
     const message = responseText.match(/<Message>([^<]+)<\\/Message>/i)?.[1] || '';
     const detail = [code, message].filter(Boolean).join(': ') || responseText.slice(0, 240);
     if (c.provider === 'tigris' && (response.status === 401 || response.status === 403)) {
