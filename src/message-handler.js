@@ -671,14 +671,14 @@ async function handleMessageInternal(sock, message) {
         return;
       }
 
-      const minePersonalizationCommand = privateText.match(/^!personalization(?:\\s+(show|clear|confirm|cancel))?\\s*$/i);
+      const minePersonalizationCommand = privateText.match(/^!personalization(?:\s+(show|clear|confirm|cancel))?\s*$/i);
       const minePersonalizationAction = (minePersonalizationCommand?.[1] || 'show').toLowerCase();
       const minePersonalizationScope = deriveHumanMirrorScopeKey({ conversationId: getMineConversationKey(replyJid), scope: 'private', persona: 'mine' });
       if (minePersonalizationCommand && minePersonalizationAction === 'show') {
         const state = await getHumanMirrorState(minePersonalizationScope).catch(() => null);
         const profile = formatHumanMirrorUserProfile(state);
         const preferences = formatMinePreferenceContext(previousMineState);
-        await sock.sendMessage(replyJid, { text: [profile, preferences ? '\\nMine-specific preferences and discovery notes:\\n' + preferences : ''].join('\\n').slice(0, 3500) });
+        await sock.sendMessage(replyJid, { text: [profile, preferences ? '\nMine-specific preferences and discovery notes:\n' + preferences : ''].join('\n').slice(0, 3500) });
         return;
       }
       if (minePersonalizationCommand && minePersonalizationAction === 'clear') {
@@ -1160,7 +1160,7 @@ async function handleMessageInternal(sock, message) {
       }
     }
 
-    const personalizationCommand = privateText.match(/^!personalization(?:\\s+(show|clear|confirm|cancel))?\\s*$/i);
+    const personalizationCommand = privateText.match(/^!personalization(?:\s+(show|clear|confirm|cancel))?\s*$/i);
     const personalizationAction = (personalizationCommand?.[1] || 'show').toLowerCase();
     const personalizationScope = deriveHumanMirrorScopeKey({ conversationId: replyJid, scope: 'private', persona: 'abbie' });
     if (personalizationCommand && personalizationAction === 'show') {
