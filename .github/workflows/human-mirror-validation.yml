@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/human-mirror-validation.yml"
       - "src/abbie-conversation-awareness.js"
+      - "src/abbie-personal-state.js"
       - "src/brain.js"
       - "src/cloud-memory.js"
       - "src/human-mirror*.js"
@@ -34,6 +35,7 @@ jobs:
       - name: Check changed JavaScript syntax
         run: |
           node --check src/abbie-conversation-awareness.js
+          node --check src/abbie-personal-state.js
           node --check src/brain.js
           node --check src/cloud-memory.js
           node --check src/human-mirror-state.js
