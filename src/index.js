@@ -26,6 +26,7 @@ import {
 } from './message-handler.js';
 import { processProactiveCheckins } from './checkins.js';
 import { isMineAppreciationDue, sendMineAppreciationOnce } from './mine-appreciation.js';
+import { processFeatureAwarenessAnnouncements } from './feature-awareness.js';
 import { generateMineProactiveMessage } from './brain.js';
 import { findOwnerPrivateChatJid, processOwnerGreeting, recordOwnerActivity } from './owner-greetings.js';
 import { processDueSuspensions } from './moderation.js';
@@ -195,6 +196,23 @@ const groupIntelligenceTimer = setInterval(async () => {
   }
 }, 60 * 1000);
 groupIntelligenceTimer.unref?.();
+
+// Feature announcements are generated from the verified capability inventory.
+// Delivery is deduplicated per user and release; users can opt out with !updates off.
+let featureAwarenessRunning = false;
+const featureAwarenessTimer = setInterval(async () => {
+  if (!sock || !isConnected || featureAwarenessRunning || shuttingDown) return;
+  featureAwarenessRunning = true;
+  try {
+    const result = await processFeatureAwarenessAnnouncements(sock);
+    if (result.sent) console.info('Spytek feature awareness: sent ' + result.sent + ' release announcement(s).');
+  } catch (error) {
+    recordRuntimeError('Feature-awareness scheduler', error);
+  } finally {
+    featureAwarenessRunning = false;
+  }
+}, 60 * 1000);
+featureAwarenessTimer.unref?.();
 
 // Autonomous intelligence runs on the existing connected socket. Its own
 // persisted cadence limits actions; it never creates a second WhatsApp session.
@@ -541,6 +559,9 @@ async function startWhatsApp() {
         console.log('Spytek WhatsApp connection: OPEN');
         void currentSock.sendPresenceUpdate('available').catch((error) => console.warn('WhatsApp online presence update failed:', error.message));
         void recordSpiTechEvent({ eventType: 'connection_changed', scope: 'system', outcome: 'connected', component: 'whatsapp' });
+        void processFeatureAwarenessAnnouncements(currentSock).then((result) => {
+          if (result.sent) console.info('Spytek feature awareness: sent ' + result.sent + ' release announcement(s).');
+        }).catch((error) => console.warn('Feature-awareness announcement cycle failed:', error.message));
       }
 
       if (connection === 'close') {
@@ -716,6 +737,7 @@ async function shutdown(signal) {
   clearInterval(ownerGreetingTimer);
   clearInterval(suspensionTimer);
   clearInterval(groupIntelligenceTimer);
+  clearInterval(featureAwarenessTimer);
   clearIdleTimers();
   const activeSocket = sock;
   if (activeSocket?.ws && activeSocket.ws.readyState !== 3) {
