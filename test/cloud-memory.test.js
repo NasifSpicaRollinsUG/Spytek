@@ -32,7 +32,6 @@ test('Tigris config accepts a custom HTTPS endpoint and signing region', () => {
 
 test('Tigris rejects insecure or malformed endpoint configuration', () => {
   const base = {
-    CLOUD_MEMORY_ENCRYPTION_KEY: encryptionKey,
     CLOUD_MEMORY_S3_ACCESS_KEY_ID: 'access-id',
     CLOUD_MEMORY_S3_SECRET_ACCESS_KEY: 'secret-value',
     CLOUD_MEMORY_S3_BUCKET: 'spi-tech-cloud-memory'
@@ -44,7 +43,6 @@ test('Tigris rejects insecure or malformed endpoint configuration', () => {
 
 test('legacy R2 configuration remains readable when explicitly requested', () => {
   const config = resolveCloudMemoryStorageConfig({
-    CLOUD_MEMORY_ENCRYPTION_KEY: encryptionKey,
     CLOUDFLARE_R2_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
     CLOUDFLARE_R2_ACCESS_KEY_ID: 'r2-access',
     CLOUDFLARE_R2_SECRET_ACCESS_KEY: 'r2-secret',
@@ -57,7 +55,6 @@ test('legacy R2 configuration remains readable when explicitly requested', () =>
 
 test('incomplete Tigris credentials do not silently fall back to R2', () => {
   const config = resolveCloudMemoryStorageConfig({
-    CLOUD_MEMORY_ENCRYPTION_KEY: encryptionKey,
     CLOUD_MEMORY_S3_ACCESS_KEY_ID: 'access-id',
     CLOUDFLARE_R2_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
     CLOUDFLARE_R2_ACCESS_KEY_ID: 'r2-access',
