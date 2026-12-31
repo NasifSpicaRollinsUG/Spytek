@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-group-ai",
-  "version": "0.1.38",
+  "version": "0.1.39",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,7 +14,7 @@
     "node": ">=22.19.0 <23.0.0"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "7.1.1",
+    "@whiskeysockets/baileys": "7.3.1",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "pino": "^9.6.0",
