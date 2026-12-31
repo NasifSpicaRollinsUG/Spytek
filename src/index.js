@@ -569,24 +569,31 @@ async function startWhatsApp() {
           throw new Error('Baileys app-state resynchronisation is unavailable.');
         }
 
+        statusAudienceTracker.beginPrivacyRefresh();
         statusAudienceTracker.beginFullContactSync();
         try {
-          // critical_unblock_low is Baileys' saved-contact collection. Removing
-          // only its cached version forces a full current snapshot, without
-          // touching credentials, Signal sessions, or the linked-device pairing.
-          const versionsToReset = { critical_unblock_low: null };
-          if (!statusAudienceTracker.getDiagnostics().statusPrivacySynced) {
-            // statusPrivacy is emitted from the regular_high app-state collection.
-            // Rebuild that one only when no persisted copy exists yet.
-            versionsToReset.regular_high = null;
-          }
+          // critical_unblock_low is Baileys' saved-address-book collection.
+          // regular_high contains status_privacy (verified against Baileys 7.3.1).
+          // Null both stored versions through the cache wrapper to force fresh
+          // server snapshots; this does not touch credentials or Signal sessions.
+          const collections = ['critical_unblock_low', 'regular_high'];
+          const versionsToReset = Object.fromEntries(collections.map((name) => [name, null]));
           await authKeyStore.set({ 'app-state-sync-version': versionsToReset });
-          await currentSock.resyncAppState(['critical_unblock_low', 'regular_high'], false);
+          await currentSock.resyncAppState(collections, false);
           await statusPrivacyPersistence;
+
+          // Baileys 7.3.1 resolves resyncAppState even when an individual
+          // collection quietly gives up. A successfully fetched snapshot is
+          // persisted as an app-state version, so verify both versions after
+          // the resync instead of treating a resolved Promise as proof.
+          const syncedVersions = await authKeyStore.get('app-state-sync-version', collections);
+          if (!syncedVersions?.critical_unblock_low || !syncedVersions?.regular_high) {
+            throw new Error('WhatsApp did not complete both the saved-contact and Status-privacy app-state snapshots.');
+          }
 
           const synced = statusAudienceTracker.getDiagnostics();
           if (!synced.statusPrivacySynced) {
-            throw new Error('WhatsApp has not supplied the current Status privacy setting.');
+            throw new Error('WhatsApp did not supply the current Status privacy setting in the fresh snapshot.');
           }
           if (!statusAudienceTracker.completeFullContactSync()) {
             throw new Error('The complete WhatsApp contact snapshot could not be verified.');
