@@ -34,6 +34,14 @@ const emptyStore = () => ({
 let writeQueue = Promise.resolve();
 let storePool = null;
 let storeTableReady = null;
+// The main JSONB document is read frequently but replaced atomically on writes.
+// Cache its serialized snapshot to avoid repeatedly transferring the full row
+// from Neon. Transactional reads always bypass this cache.
+let storeCacheRaw = null;
+let storeCacheAt = 0;
+let storeCacheLoad = null;
+let storeCacheGeneration = 0;
+const STORE_CACHE_TTL_MS = 5000;
 const storeTransaction = new AsyncLocalStorage();
 const STORE_LOCK_NAMESPACE = 741852;
 const STORE_LOCK_ID = 1;
@@ -84,51 +92,72 @@ async function getPersistentStore() {
   return storePool;
 }
 
+function normalizePersistentStore(parsed) {
+  if (!parsed) return emptyStore();
+  return { ...emptyStore(), ...parsed, groups: parsed.groups || {}, users: parsed.users || {}, groupIdentityRegistry: parsed.groupIdentityRegistry || { salt: null, aliasToMember: {}, members: {} }, wordCounts: parsed.wordCounts || {}, bans: parsed.bans || {}, personalLearning: parsed.personalLearning || emptyStore().personalLearning, mineAppreciation: { history: Array.isArray(parsed.mineAppreciation?.history) ? parsed.mineAppreciation.history : [] }, mineMonitoring: { totals: parsed.mineMonitoring?.totals || {}, events: Array.isArray(parsed.mineMonitoring?.events) ? parsed.mineMonitoring.events : [] }, botSettings: { ...emptyStore().botSettings, ...(parsed.botSettings || {}), groupOverrides: parsed.botSettings?.groupOverrides || {}, aiMode: ['auto', 'groq', 'gemini'].includes(parsed.botSettings?.aiMode) ? parsed.botSettings.aiMode : 'auto', worldNews: { ...emptyStore().botSettings.worldNews, ...(parsed.botSettings?.worldNews || {}) } } };
+}
+
 async function readStore() {
   const pool = await getPersistentStore();
   if (pool) {
-    const queryStarted = performance.now();
-    const result = await queryStore(pool, 'SELECT value FROM public.spi_tech_store WHERE id = $1', ['main']);
-    const queryMs = performance.now() - queryStarted;
-    if (queryMs > 250) console.warn(`Spi_tech timing: database store read took ${queryMs.toFixed(0)}ms.`);
-    const parsed = result.rows[0]?.value;
-    if (!parsed) return emptyStore();
-    return { ...emptyStore(), ...parsed, groups: parsed.groups || {}, users: parsed.users || {}, groupIdentityRegistry: parsed.groupIdentityRegistry || { salt: null, aliasToMember: {}, members: {} }, wordCounts: parsed.wordCounts || {}, bans: parsed.bans || {}, personalLearning: parsed.personalLearning || emptyStore().personalLearning, mineAppreciation: { history: Array.isArray(parsed.mineAppreciation?.history) ? parsed.mineAppreciation.history : [] }, mineMonitoring: { totals: parsed.mineMonitoring?.totals || {}, events: Array.isArray(parsed.mineMonitoring?.events) ? parsed.mineMonitoring.events : [] }, botSettings: { ...emptyStore().botSettings, ...(parsed.botSettings || {}), groupOverrides: parsed.botSettings?.groupOverrides || {}, aiMode: ['auto', 'groq', 'gemini'].includes(parsed.botSettings?.aiMode) ? parsed.botSettings.aiMode : 'auto', worldNews: { ...emptyStore().botSettings.worldNews, ...(parsed.botSettings?.worldNews || {}) } } };
+    const transaction = storeTransaction.getStore();
+    const inTransaction = transaction?.pool === pool;
+    const now = Date.now();
+    if (!inTransaction && storeCacheRaw && now - storeCacheAt < STORE_CACHE_TTL_MS) {
+      return normalizePersistentStore(JSON.parse(storeCacheRaw));
+    }
+
+    // Coalesce simultaneous cache misses. Transactional reads must use their
+    // transaction client and therefore never join this non-transactional load.
+    if (!inTransaction && storeCacheLoad) {
+      const parsed = await storeCacheLoad;
+      return normalizePersistentStore(parsed);
+    }
+
+    const generation = storeCacheGeneration;
+    const load = (async () => {
+      const queryStarted = performance.now();
+      const result = await queryStore(pool, 'SELECT value FROM public.spi_tech_store WHERE id = $1', ['main']);
+      const queryMs = performance.now() - queryStarted;
+      if (queryMs > 250) console.warn(`Spi_tech timing: database store read took ${queryMs.toFixed(0)}ms.`);
+      return result.rows[0]?.value || emptyStore();
+    })();
+
+    if (!inTransaction) storeCacheLoad = load;
+    try {
+      const parsed = await load;
+      if (!inTransaction && generation === storeCacheGeneration) {
+        storeCacheRaw = JSON.stringify(parsed);
+        storeCacheAt = Date.now();
+      }
+      return normalizePersistentStore(parsed);
+    } finally {
+      if (!inTransaction && storeCacheLoad === load) storeCacheLoad = null;
+    }
   }
   await fs.mkdir(DATA_DIR, { recursive: true });
 
   try {
     const parsed = JSON.parse(await fs.readFile(STORE_FILE, 'utf8'));
-    return {
-      ...emptyStore(),
-      ...parsed,
-      groups: parsed.groups || {},
-      users: parsed.users || {},
-      groupIdentityRegistry: parsed.groupIdentityRegistry || { salt: null, aliasToMember: {}, members: {} },
-      wordCounts: parsed.wordCounts || {},
-      bans: parsed.bans || {},
-      personalLearning: parsed.personalLearning || emptyStore().personalLearning,
-      mineAppreciation: { history: Array.isArray(parsed.mineAppreciation?.history) ? parsed.mineAppreciation.history : [] },
-      mineMonitoring: { totals: parsed.mineMonitoring?.totals || {}, events: Array.isArray(parsed.mineMonitoring?.events) ? parsed.mineMonitoring.events : [] },
-      botSettings: {
-        ...emptyStore().botSettings,
-        ...(parsed.botSettings || {}),
-        groupOverrides: parsed.botSettings?.groupOverrides || {},
-      aiMode: ['auto', 'groq', 'gemini'].includes(parsed.botSettings?.aiMode) ? parsed.botSettings.aiMode : 'auto',
-      worldNews: { ...emptyStore().botSettings.worldNews, ...(parsed.botSettings?.worldNews || {}) }
-      }
-    };
+    return normalizePersistentStore(parsed);
   } catch (error) {
     if (error.code === 'ENOENT') return emptyStore();
     throw error;
   }
 }
-
 async function writeStore(data) {
   const pool = await getPersistentStore();
   if (pool) {
     const queryStarted = performance.now();
-    await queryStore(pool, 'INSERT INTO public.spi_tech_store (id, value, updated_at) VALUES ($1, $2::jsonb, now()) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value, updated_at = now()', ['main', JSON.stringify(data)]);
+    const serialized = JSON.stringify(data);
+    await queryStore(pool, 'INSERT INTO public.spi_tech_store (id, value, updated_at) VALUES ($1, $2::jsonb, now()) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value, updated_at = now()', ['main', serialized]);
+    const transaction = storeTransaction.getStore();
+    if (transaction?.pool === pool) transaction.storeCacheRaw = serialized;
+    else {
+      storeCacheGeneration += 1;
+      storeCacheRaw = serialized;
+      storeCacheAt = Date.now();
+    }
     const queryMs = performance.now() - queryStarted;
     if (queryMs > 250) console.warn(`Spi_tech timing: database store write took ${queryMs.toFixed(0)}ms.`);
     return;
@@ -160,6 +189,16 @@ function serialize(operation) {
       ]);
       const value = await storeTransaction.run({ pool, client }, operation);
       await client.query('COMMIT');
+      // Publish the new snapshot only after the transaction commits. A failed
+      // write must never poison the process-local read cache.
+      storeCacheGeneration += 1;
+      if (storeTransaction.getStore()?.storeCacheRaw) {
+        storeCacheRaw = storeTransaction.getStore().storeCacheRaw;
+        storeCacheAt = Date.now();
+      } else {
+        storeCacheRaw = null;
+        storeCacheAt = 0;
+      }
       return value;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
