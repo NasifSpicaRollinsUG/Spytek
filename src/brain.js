@@ -915,7 +915,6 @@ export async function generateFeatureAwarenessMessage({ conversationId = '', mod
       task: taskMode === 'announcement'
         ? 'Compose the release announcement for this user.'
         : 'Explain the current Spytek improvements and how to try them.',
-      userConversation: String(conversationId || '').slice(0, 180),
       verifiedCapabilities: evidence
     }),
     maxOutputTokens: taskMode === 'announcement' ? 100 : 320,
