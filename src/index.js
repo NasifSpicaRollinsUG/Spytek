@@ -482,7 +482,7 @@ async function startWhatsApp() {
           ? (recipient.endsWith('@g.us') ? 'group' : 'private')
           : 'system';
         void recordSpiTechEvent({ eventType: 'message_sent', scope, outcome: 'sent', component: 'whatsapp' });
-        const isStatusReaction = Boolean(args[1]?.react);
+        const isStatusReaction = Boolean(args[1]?.react && (args[1].react.key?.remoteJid === 'status@broadcast' || args[2]?.groupStatus === true));
         const isStatusBroadcast = recipient === 'status@broadcast';
         if (!isStatusReaction && !isStatusBroadcast) {
           void queueCloudMemoryMessage(createOutgoingMessageArchiveRecord({ recipient, payload: args[1] || {}, sent, ownJid: currentSock.user?.id || '' }))
