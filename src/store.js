@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Pool } from 'pg';
 import { performance } from 'node:perf_hooks';
 import { randomBytes } from 'node:crypto';
-import { normalizeHumanMirrorState, hashHumanMirrorScope } from './human-mirror-state.js';
+import { normalizeHumanMirrorState, normalizeHumanMirrorSelfModel, normalizeHumanMirrorRecord, hashHumanMirrorScope } from './human-mirror-state.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { hashActivityIdentity, summarizeGroupActivity } from './group-activity.js';
 
@@ -868,10 +868,10 @@ export async function getHumanMirrorState(scopeKey) {
   const pool = await getPersistentStore();
   if (pool) {
     const result = await queryStore(pool, 'SELECT state_payload FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1', [recordKey]);
-    return result.rows[0]?.state_payload ? normalizeHumanMirrorState(result.rows[0].state_payload) : null;
+    return result.rows[0]?.state_payload ? normalizeHumanMirrorRecord(scopeKey, result.rows[0].state_payload) : null;
   }
   const db = await readStore();
-  return db.humanMirror?.records?.[recordKey] ? normalizeHumanMirrorState(db.humanMirror.records[recordKey]) : null;
+  return db.humanMirror?.records?.[recordKey] ? normalizeHumanMirrorRecord(scopeKey, db.humanMirror.records[recordKey]) : null;
 }
 
 export async function updateHumanMirrorState(scopeKey, updater) {
@@ -882,10 +882,10 @@ export async function updateHumanMirrorState(scopeKey, updater) {
     const pool = await getPersistentStore();
     if (pool) {
       const result = await queryStore(pool, 'SELECT state_payload FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1 FOR UPDATE', [recordKey]);
-      const previous = result.rows[0]?.state_payload ? normalizeHumanMirrorState(result.rows[0].state_payload) : null;
+      const previous = result.rows[0]?.state_payload ? normalizeHumanMirrorRecord(scopeKey, result.rows[0].state_payload) : null;
       const next = updater(previous);
       if (!next || typeof next !== 'object') return previous;
-      const payload = normalizeHumanMirrorState(next);
+      const payload = normalizeHumanMirrorRecord(scopeKey, next);
       await queryStore(pool,
         'INSERT INTO public.spi_tech_human_mirror_state (scope_hash, state_payload, updated_at) VALUES ($1, $2::jsonb, now()) ON CONFLICT (scope_hash) DO UPDATE SET state_payload = EXCLUDED.state_payload, updated_at = now()',
         [recordKey, JSON.stringify(payload)]
@@ -895,13 +895,31 @@ export async function updateHumanMirrorState(scopeKey, updater) {
     const db = await readStore();
     db.humanMirror ||= { records: {} };
     db.humanMirror.records ||= {};
-    const previous = db.humanMirror.records[recordKey] ? normalizeHumanMirrorState(db.humanMirror.records[recordKey]) : null;
+    const previous = db.humanMirror.records[recordKey] ? normalizeHumanMirrorRecord(scopeKey, db.humanMirror.records[recordKey]) : null;
     const next = updater(previous);
     if (!next || typeof next !== 'object') return previous;
     const payload = normalizeHumanMirrorState(next);
     db.humanMirror.records[recordKey] = payload;
     await writeStore(db);
     return next;
+  });
+}
+
+export async function clearHumanMirrorState(scopeKey) {
+  const secret = getHumanMirrorScopeSecret();
+  if (!secret || !scopeKey) return false;
+  return serialize(async () => {
+    const recordKey = hashHumanMirrorScope(scopeKey, secret);
+    const pool = await getPersistentStore();
+    if (pool) {
+      const result = await queryStore(pool, 'DELETE FROM public.spi_tech_human_mirror_state WHERE scope_hash = $1', [recordKey]);
+      return Number(result.rowCount) > 0;
+    }
+    const db = await readStore();
+    if (!db.humanMirror?.records?.[recordKey]) return false;
+    delete db.humanMirror.records[recordKey];
+    await writeStore(db);
+    return true;
   });
 }
 
