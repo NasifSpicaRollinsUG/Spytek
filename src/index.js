@@ -643,10 +643,6 @@ async function startWhatsApp() {
     currentSock.ev.on('contacts.update', (items) => {
       if (sock === currentSock) statusAudienceTracker.recordContactUpdates(items);
     });
-    currentSock.ev.on('messaging-history.set', ({ lidPnMappings = [] } = {}) => {
-      if (sock !== currentSock || !Array.isArray(lidPnMappings)) return;
-      for (const mapping of lidPnMappings) statusAudienceTracker.recordMapping(mapping);
-    });
     currentSock.ev.on('lid-mapping.update', (mapping) => {
       if (sock === currentSock) statusAudienceTracker.recordMapping(mapping);
     });
