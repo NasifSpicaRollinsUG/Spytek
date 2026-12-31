@@ -10,6 +10,21 @@ const STATUS_REPLY_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 export const MAX_STATUS_MEDIA_BYTES = 2 * 1024 * 1024;
 const inFlight = new Set();
 
+function restoreQuotedValue(value) {
+  if (Array.isArray(value)) return value.map(restoreQuotedValue);
+  if (!value || typeof value !== 'object') return value;
+  if (value.type === 'Buffer' && Array.isArray(value.data)) return Buffer.from(value.data);
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, restoreQuotedValue(child)]));
+}
+
+export function buildQuotedStatusMessage(record = {}) {
+  if (record.kind !== 'personal' || !record.quotedMessage?.message || !record.quotedMessage?.key?.id) return null;
+  return {
+    key: restoreQuotedValue(record.quotedMessage.key),
+    message: restoreQuotedValue(record.quotedMessage.message)
+  };
+}
+
 function normalizeJid(value) {
   return String(value || '').trim().toLowerCase().replace(/:\d+(?=@)/, '');
 }
@@ -199,7 +214,9 @@ export async function processStatusInteraction(sock, message) {
     const outcome = { action: decision.action };
     const authorIds = [record.authorId, record.messageKey.participantAlt, record.messageKey.participantPn, record.messageKey.senderPn].filter(Boolean);
     const latestSettings = await getBotSettings();
+    const quotedStatus = buildQuotedStatusMessage(record);
     const replyAllowed = record.kind === 'personal'
+      && Boolean(quotedStatus)
       && !hasRecentReply(latestSettings, authorIds)
       && (record.authorId.endsWith('@s.whatsapp.net') || record.authorId.endsWith('@lid'));
     const wantsReaction = decision.action === 'react' || decision.action === 'both';
@@ -223,14 +240,14 @@ export async function processStatusInteraction(sock, message) {
 
     if (wantsReply && decision.reply && replyAllowed) {
       try {
-        await sock.sendMessage(record.authorId, { text: decision.reply });
+        await sock.sendMessage(record.authorId, { text: decision.reply }, { quoted: quotedStatus });
         outcome.replySentAt = Date.now();
         sent = true;
       } catch (error) {
         outcome.replyError = String(error?.message || 'private reply failed').slice(0, 180);
       }
     } else if (wantsReply && !replyAllowed) {
-      outcome.replySkipped = 'privacy_or_cooldown';
+      outcome.replySkipped = quotedStatus ? 'privacy_or_cooldown' : 'original_status_quote_unavailable';
     }
 
     if (!sent) {
