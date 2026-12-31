@@ -42,6 +42,39 @@ export function normalizeAutonomySettings(value = {}) {
   };
 }
 
+export function getKampalaDateKey(value = Date.now()) {
+  const date = value instanceof Date ? value : new Date(Number(value));
+  if (!Number.isFinite(date.getTime())) throw new TypeError('A valid date is required.');
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Kampala', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(date);
+  const fields = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return fields.year + '-' + fields.month + '-' + fields.day;
+}
+
+export function getStatusPostsToday(settings = {}, now = Date.now()) {
+  const normalized = normalizeAutonomySettings(settings);
+  return Math.max(0, Math.floor(Number(normalized.statusPostsByDate[getKampalaDateKey(now)]) || 0));
+}
+
+export function canPublishStatusToday(settings = {}, now = Date.now()) {
+  return getStatusPostsToday(settings, now) < MAX_STATUS_POSTS_PER_DAY;
+}
+
+export function recordStatusPostForDay(settings = {}, now = Date.now()) {
+  const normalized = normalizeAutonomySettings(settings);
+  const day = getKampalaDateKey(now);
+  const count = getStatusPostsToday(normalized, now);
+  if (count >= MAX_STATUS_POSTS_PER_DAY) return null;
+  const statusPostsByDate = Object.fromEntries(
+    Object.entries(normalized.statusPostsByDate)
+      .filter(([key, value]) => /^\\d{4}-\\d{2}-\\d{2}$/.test(key) && Number(value) > 0)
+      .slice(-6)
+  );
+  statusPostsByDate[day] = count + 1;
+  return { ...normalized, statusPostsByDate, lastStatusAt: new Date(now instanceof Date ? now.getTime() : Number(now)).toISOString() };
+}
+
 export function parseAutonomyDecision(value) {
   const raw = String(value || '').trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, '');
   let parsed;
