@@ -12,7 +12,11 @@ export const VERIFIED_FEATURE_CAPABILITIES = Object.freeze([
       'Abbie can adapt explanations, examples, pacing and communication to evidence-backed preferences and current context.',
       'Users can inspect their private personalization profile with !personalization show.',
       'Users can request a private personalization reset with !personalization clear and confirm it with !personalization confirm; !personalization cancel cancels the request.',
-      'Tentative hypotheses are kept distinct from confirmed observations and are not presented as facts.'
+      'Tentative hypotheses are kept distinct from confirmed observations and are not presented as facts.',
+      'Explicit goals and temporary situational context can be retained with evidence and expiry rules.',
+      'Relationship continuity uses evidence-backed events rather than invented numerical intimacy scores.',
+      'Mine optional proactive messages are generated through her own private reasoning and can be declined when no appropriate reason is supported.',
+      'Group participants can privately inspect or clear only their own personalization for that group.'
     ]
   },
   {
