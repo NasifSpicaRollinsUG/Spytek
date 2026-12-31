@@ -869,8 +869,8 @@ async function handleMessageInternal(sock, message) {
       memoryResetConfirmations.request(replyJid, remoteJid);
       await sock.sendMessage(replyJid, {
         text: isOwner
-          ? 'Do you want to clear your private conversation memory AND all persistent conversational self-learning lessons? Reply confirm within 2 minutes. This does not erase Spi_tech’s identity, personality, factual research library, group records, or password-protected vault information.'
-          : 'Do you want to clear this private conversation memory and learned chat context? Reply confirm within 2 minutes. Persistent shared conversational lessons are retained and can only be reset by the verified owner.'
+          ? 'Do you want to clear your private conversation memory and saved personalization AND all persistent conversational self-learning lessons? Reply confirm within 2 minutes. This does not erase Spi_tech’s identity, personality, factual research library, group records, or password-protected vault information.'
+          : 'Do you want to clear this private conversation memory, saved personalization, and learned chat context? Reply confirm within 2 minutes. Persistent shared conversational lessons are retained and can only be reset by the verified owner.'
       });
       return;
     }
@@ -878,6 +878,8 @@ async function handleMessageInternal(sock, message) {
       if (memoryResetText === 'confirm') {
         memoryResetConfirmations.confirm(replyJid, remoteJid);
         clearVolatileContext(replyJid);
+        const resetPersonalizationScope = deriveHumanMirrorScopeKey({ conversationId: replyJid, scope: 'private', persona: 'abbie' });
+        await clearHumanMirrorState(resetPersonalizationScope).catch((error) => console.warn('Private personalization reset failed:', error.message));
         if (isLearningOwner) {
           await updatePersonalLearning(() => ({
             messageCount: 0, avgWords: 0, emojiMessages: 0, questionMessages: 0,
@@ -895,9 +897,9 @@ async function handleMessageInternal(sock, message) {
         await sock.sendMessage(replyJid, {
           text: isOwner
             ? (lessonsReset
-              ? 'Your private conversation memory and all persistent conversational self-learning lessons have been cleared. My identity, personality and factual research library remain unchanged. ❤️'
+              ? 'Your private conversation memory, saved personalization, and all persistent conversational self-learning lessons have been cleared. My identity, personality and factual research library remain unchanged. ❤️'
               : 'Your private conversation memory was cleared, but I could not reach the database to reset persistent conversational lessons. Nothing was deleted from that lesson library.')
-            : 'Your private conversation memory has been cleared. Shared conversational self-learning lessons remain unchanged.'
+            : 'Your private conversation memory and saved personalization for this chat have been cleared. Shared conversational self-learning lessons remain unchanged.'
         });
         return;
       }
