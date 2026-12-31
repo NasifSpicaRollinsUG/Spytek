@@ -447,6 +447,9 @@ async function startWhatsApp() {
       ? `Selected WhatsApp Web protocol version: ${version.join('.')} (source: ${source})`
       : `Selected installed Baileys bundled WhatsApp Web version (source: ${source}).`);
     if (shuttingDown) return;
+    // Keep the cached key-store handle so app-state snapshot refreshes can
+    // invalidate both the five-minute cache and the durable database version.
+    const authKeyStore = makeCacheableSignalKeyStore(state.keys, logger);
     const currentSock = makeWASocket({
       ...(version ? { version } : {}),
       logger,
@@ -454,7 +457,7 @@ async function startWhatsApp() {
         creds: state.creds,
         // Cache Signal keys in-process to avoid a PostgreSQL round-trip for every
         // encrypt/decrypt operation; writes still persist through the DB-backed store.
-        keys: makeCacheableSignalKeyStore(state.keys, logger)
+        keys: authKeyStore
       },
       browser: ['Ubuntu', 'Chrome', '20.0.04'],
       printQRInTerminal: false,
@@ -555,13 +558,14 @@ async function startWhatsApp() {
     if (savedBotSettings.statusAudiencePrivacy) {
       statusAudienceTracker.recordPrivacy(savedBotSettings.statusAudiencePrivacy);
     }
+    let statusPrivacyPersistence = Promise.resolve();
 
     let statusAudienceSyncPromise = null;
     const refreshStatusAudience = async () => {
       if (statusAudienceSyncPromise) return statusAudienceSyncPromise;
       statusAudienceSyncPromise = (async () => {
         if (sock !== currentSock || !isConnected) throw new Error('WhatsApp is not connected.');
-        if (typeof currentSock.resyncAppState !== 'function' || typeof state.keys?.set !== 'function') {
+        if (typeof currentSock.resyncAppState !== 'function' || typeof authKeyStore?.set !== 'function') {
           throw new Error('Baileys app-state resynchronisation is unavailable.');
         }
 
@@ -576,8 +580,9 @@ async function startWhatsApp() {
             // Rebuild that one only when no persisted copy exists yet.
             versionsToReset.regular_high = null;
           }
-          await state.keys.set({ 'app-state-sync-version': versionsToReset });
+          await authKeyStore.set({ 'app-state-sync-version': versionsToReset });
           await currentSock.resyncAppState(['critical_unblock_low', 'regular_high'], false);
+          await statusPrivacyPersistence;
 
           const synced = statusAudienceTracker.getDiagnostics();
           if (!synced.statusPrivacySynced) {
@@ -620,8 +625,10 @@ async function startWhatsApp() {
       const accepted = statusAudienceTracker.recordPrivacy(event.value);
       if (accepted) {
         const privacySnapshot = statusAudienceTracker.getStoredPrivacy();
-        void updateBotSettings((settings) => ({ ...settings, statusAudiencePrivacy: privacySnapshot }))
-          .catch((error) => console.warn('Could not persist the latest Status privacy setting:', error.message));
+        statusPrivacyPersistence = updateBotSettings((settings) => ({ ...settings, statusAudiencePrivacy: privacySnapshot }))
+          .catch((error) => {
+            console.warn('Could not persist the latest Status privacy setting:', error.message);
+          });
       }
       const diagnostics = statusAudienceTracker.getDiagnostics();
       console.info('Status privacy snapshot received:', {
