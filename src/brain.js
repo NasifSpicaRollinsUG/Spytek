@@ -106,6 +106,11 @@ const groupCooldowns = new Map();
 const providerCooldowns = new Map();
 const DEFAULT_PROVIDER_COOLDOWN_MS = 30000;
 
+// A single production-wide policy prevents legacy per-user settings from disabling failover.
+export function getAIProviderMode() {
+  return 'auto';
+}
+
 function isProviderCoolingDown(provider) {
   const key = String(provider || '').toLowerCase();
   const until = providerCooldowns.get(key) || 0;
@@ -773,7 +778,7 @@ async function requestOpenAICompatible({ provider, apiKey, model, endpoint, payl
 
 export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens = 1000, temperature = 0.3, jsonMode = false, promptBudget = 'standard', returnMetadata = false }) {
   // Groq primary; Gemini automatic fallback. Ignore legacy persisted provider overrides.
-  const mode = 'auto';
+  const mode = getAIProviderMode();
   const payload = {
     systemInstruction: { parts: [{ text: String(systemPrompt || '').slice(0, 10000) }] },
     contents: [{ role: 'user', parts: [{ text: String(userPrompt || '').slice(0, 60000) }] }],
@@ -932,8 +937,7 @@ export async function generateFeatureAwarenessMessage({ conversationId = '', mod
 }
 
 export async function summarizeNewsWithAI(prompt) {
-  const settings = await getBotSettings();
-  const mode = 'auto'; // Groq primary; Gemini automatic fallback. Ignore legacy provider overrides.
+  const mode = getAIProviderMode();
   const payload = {
     systemInstruction: { parts: [{ text: 'You are a careful Uganda news editor. Summarise only the evidence provided. Never invent missing facts. Clearly distinguish verified reporting, claims and uncertainty. Use plain, accessible English.' }] },
     contents: [{ role: 'user', parts: [{ text: String(prompt || '').slice(0, 26000) }] }],
