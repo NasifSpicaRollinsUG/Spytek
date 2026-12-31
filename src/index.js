@@ -32,7 +32,7 @@ import { processDueSuspensions } from './moderation.js';
 import { processGroupIntelligenceSchedules } from './group-intelligence.js';
 import { isWhatsAppStatusMessage, purgeExpiredStatusUpdates, saveStatusUpdate, updateStatusMute } from './status-intelligence.js';
 import { processStatusInteraction } from './status-interactions.js';
-import { createStatusAudienceTracker } from './status-audience.js';
+import { createStatusAudienceTracker, resolveCurrentStatusAudience } from './status-audience.js';
 
 const makeWASocket =
   typeof baileys.default === 'function'
@@ -68,7 +68,7 @@ const isValidPairingPhoneNumber = /^[0-9]{7,15}$/.test(phoneNumber);
 // Never enable verbose protocol logging: Signal session objects can contain cryptographic state.
 const logger = pino({ level: 'warn' });
 const outgoingMessageCache = createOutgoingMessageCache({ ttlMs: 24 * 60 * 60 * 1000, maxEntries: 1000 });
-const statusAudienceTracker = createStatusAudienceTracker({ resolveAudience: baileys.resolveStatusAudience });
+const statusAudienceTracker = createStatusAudienceTracker({ resolveAudience: resolveCurrentStatusAudience });
 
 // Prefer the exact private-chat JID observed from the verified owner. This
 // keeps scheduled owner notifications on the same LID/PN addressing mode.
@@ -645,6 +645,10 @@ async function startWhatsApp() {
     });
     currentSock.ev.on('lid-mapping.update', (mapping) => {
       if (sock === currentSock) statusAudienceTracker.recordMapping(mapping);
+    });
+    currentSock.ev.on('messaging-history.set', ({ lidPnMappings = [] } = {}) => {
+      if (sock !== currentSock || !Array.isArray(lidPnMappings)) return;
+      for (const mapping of lidPnMappings) statusAudienceTracker.recordMapping(mapping);
     });
     currentSock.ev.on('contacts.lid-change', () => {
       if (sock === currentSock) statusAudienceTracker.invalidate('contact_lid_mapping_changed');
