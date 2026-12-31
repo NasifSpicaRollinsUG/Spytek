@@ -898,6 +898,22 @@ export async function generateMineProactiveMessage({ conversationId, displayName
  * The model chooses the wording from the supplied capability evidence; this
  * function contains no fixed announcement sentence or feature-specific reply.
  */
+export function normalizeFeatureAnnouncement(value) {
+  let answer = String(value || '').trim()
+    .replace(/^`{3}(?:text|markdown)?\s*/i, '')
+    .replace(/\s*`{3}$/i, '')
+    .replace(/^[\"“”']|[\"“”']$/g, '')
+    .replace(/\s*\r?\n\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!answer) return null;
+  const callToAction = 'Use "!updates" to learn how it works.';
+  answer = answer.replace(/\s*use\s+["'\x60]?!?updates["'\x60]?\s+to\s+learn\s+how\s+it\s+works[.!?]*["'\x60]?\s*$/i, '').trim();
+  const contentLimit = 220 - callToAction.length - 1;
+  if (answer.length > contentLimit) answer = answer.slice(0, contentLimit).replace(/\s+\S*$/, '').trim();
+  return answer ? answer + ' ' + callToAction : null;
+}
+
 export async function generateFeatureAwarenessMessage({ conversationId = '', mode = 'explain', capabilityContext = '' } = {}) {
   const evidence = String(capabilityContext || '').trim().slice(0, 12000);
   if (!evidence) return null;
@@ -926,14 +942,17 @@ export async function generateFeatureAwarenessMessage({ conversationId = '', mod
     temperature: 0.55,
     promptBudget: 'conversation'
   });
-  const answer = String(raw || '').trim().replace(/^["“]|["”]$/g, '').replace(/\s*\r?\n\s*/g, ' ').trim();
-  if (!answer) return null;
-  if (taskMode === 'announcement') {
-    if (answer.length > 220 || !/Use ["']?!updates["']? to learn how it works\.?$/i.test(answer)) return null;
-  } else if (answer.length > 1600) {
-    return answer.slice(0, 1600);
+  const answer = String(raw || '').trim().replace(/^[\"“]|[\"”]$/g, '').replace(/\\s*\\r?\\n\\s*/g, ' ').trim();
+  if (!answer) {
+    if (taskMode === 'announcement') console.warn('Feature-awareness announcement generation returned no usable text.');
+    return null;
   }
-  return answer;
+  if (taskMode === 'announcement') {
+    const normalized = normalizeFeatureAnnouncement(answer);
+    if (!normalized) console.warn('Feature-awareness announcement could not be normalized.');
+    return normalized;
+  }
+  return answer.length > 1600 ? answer.slice(0, 1600) : answer;
 }
 
 export async function summarizeNewsWithAI(prompt) {
