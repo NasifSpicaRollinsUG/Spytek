@@ -112,7 +112,8 @@ let announcementCycle = null;
 async function runAnnouncementCycle(sock, { now, activeWithinMs }) {
   if (!sock || typeof sock.sendMessage !== 'function') return { sent: 0, skipped: 0 };
   const settings = await getBotSettings();
-  const users = Array.isArray(settings.featureAwarenessUsers) ? settings.featureAwarenessUsers : [];\n  if (settings.featureAnnouncementsEnabled === false) return { sent: 0, skipped: users.length };
+  const users = Array.isArray(settings.featureAwarenessUsers) ? settings.featureAwarenessUsers : [];
+  if (settings.featureAnnouncementsEnabled === false) return { sent: 0, skipped: users.length };
   const eligible = users.filter((user) => {
     const jid = normalizeJid(user?.jid);
     return jid && !user.optedOut && user.announcedReleaseId !== FEATURE_AWARENESS_RELEASE_ID &&
