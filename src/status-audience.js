@@ -19,6 +19,98 @@ const isUserJid = (value) => {
 
 const cloneJson = (value) => JSON.parse(JSON.stringify(value));
 
+
+const normalizeUserJid = (value) => normalizeJid(value).replace(/:[0-9]+(?=@)/, '');
+const isPnJid = (value) => /^[0-9]+@s\.whatsapp\.net$/.test(normalizeUserJid(value));
+const isLidJid = (value) => /^[a-z0-9_.-]+@lid$/i.test(normalizeUserJid(value));
+
+/**
+ * Baileys v7.3.1 already emits the statusPrivacy app-state value and accepts
+ * statusJidList when sending. Its convenience resolveStatusAudience helper
+ * was added after v7.3.1, so keep the same documented resolution locally.
+ * Mode numbers match proto.SyncActionValue.StatusPrivacyAction.StatusDistributionMode.
+ */
+export function resolveCurrentStatusAudience(setting, options = {}) {
+  if (options?.isCurrent !== true || options.contactsComplete !== true) {
+    throw new Error('Refresh the Status privacy and contact snapshot before resolving recipients.');
+  }
+
+  const aliases = new Map();
+  for (const pair of options.mappings || []) {
+    const pn = normalizeUserJid(pair?.pn);
+    const lid = normalizeUserJid(pair?.lid);
+    if (!isPnJid(pn) || !isLidJid(lid)
+      || (aliases.has(pn) && aliases.get(pn) !== lid)
+      || (aliases.has(lid) && aliases.get(lid) !== lid)) {
+      throw new Error('The current WhatsApp LID/phone mapping snapshot is incomplete or ambiguous.');
+    }
+    aliases.set(pn, lid);
+    aliases.set(lid, lid);
+  }
+
+  const resolveJids = (jids) => {
+    if (!Array.isArray(jids)) {
+      throw new Error('WhatsApp Status privacy contains an invalid recipient list.');
+    }
+    const result = new Set();
+    for (const raw of jids) {
+      const jid = normalizeUserJid(raw);
+      if (isLidJid(jid)) result.add(jid);
+      else if (isPnJid(jid) && aliases.has(jid)) result.add(aliases.get(jid));
+      else throw new Error('A Status recipient has no current phone-number/LID mapping.');
+    }
+    return result;
+  };
+
+  const contacts = () => {
+    const resolved = new Set();
+    for (const jid of options.contacts || []) {
+      const item = normalizeUserJid(jid);
+      if (isLidJid(item)) resolved.add(item);
+      else if (isPnJid(item) && aliases.has(item)) resolved.add(aliases.get(item));
+      else throw new Error('A saved contact has no current phone-number/LID mapping.');
+    }
+    return resolved;
+  };
+
+  const settingMode = Number(setting?.mode);
+  let audience;
+  switch (settingMode) {
+    case 0: // ALLOW_LIST: only the explicitly selected recipients
+      audience = resolveJids(setting.userJid);
+      break;
+    case 1: // DENY_LIST: all saved contacts except the exclusions
+      audience = contacts();
+      for (const jid of resolveJids(setting.userJid)) audience.delete(jid);
+      break;
+    case 2: // CONTACTS
+      audience = contacts();
+      break;
+    case 3: // CLOSE_FRIENDS
+    case 4: { // CUSTOM_LIST
+      const selected = (Array.isArray(setting.customLists) ? setting.customLists : [])
+        .filter((list) => list?.isSelected === true);
+      const list = selected[0];
+      if (!list?.listId || selected.length !== 1
+        || (settingMode === 3 && list.listId !== 'close_friends')) {
+        throw new Error('WhatsApp has not supplied exactly one selected Status audience list.');
+      }
+      audience = resolveJids(list.userJid);
+      const eligible = contacts();
+      for (const jid of audience) if (!eligible.has(jid)) audience.delete(jid);
+      break;
+    }
+    default:
+      throw new Error('WhatsApp supplied an unsupported or missing Status privacy mode.');
+  }
+
+  if (options.recipients !== undefined) {
+    const requested = resolveJids(options.recipients);
+    audience = new Set([...audience].filter((jid) => requested.has(jid)));
+  }
+  return [...audience];
+}
+
 export function createStatusAudienceTracker({ resolveAudience } = {}) {
   let statusPrivacy = null;
   let privacyUpdatedAt = null;
