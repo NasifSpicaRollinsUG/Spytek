@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { Pool } from 'pg';
 
@@ -15,31 +15,6 @@ const TIGRIS_SERVER_FAILURE_COOLDOWN_MS = 2 * 60 * 1000;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const mac = (key, value, encoding) => createHmac('sha256', key).update(value).digest(encoding);
 
-export function parseCloudMemoryKey(value = process.env.CLOUD_MEMORY_ENCRYPTION_KEY) {
-  const raw = String(value || '').trim();
-  if (!raw) return null;
-  const key = /^[a-f0-9]{64}$/i.test(raw) ? Buffer.from(raw, 'hex') : Buffer.from(raw, 'base64');
-  return key.length === 32 ? key : null;
-}
-export function encryptCloudMemoryBytes(value, key = parseCloudMemoryKey()) {
-  if (!key || key.length !== 32) throw new Error('A 32-byte cloud memory encryption key is required.');
-  return encrypt(value, key);
-}
-export function decryptCloudMemoryBytes(value, key = parseCloudMemoryKey()) {
-  const input = Buffer.from(value);
-  if (!key || key.length !== 32 || input.length < 32 || input.subarray(0, 4).toString() !== 'STM1') throw new Error('Invalid cloud memory archive or encryption key.');
-  const iv = input.subarray(4, 16);
-  const tag = input.subarray(16, 32);
-  const decipher = createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(input.subarray(32)), decipher.final()]);
-}
-function encrypt(value, key) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const ciphertext = Buffer.concat([cipher.update(Buffer.from(value)), cipher.final()]);
-  return Buffer.concat([Buffer.from('STM1'), iv, cipher.getAuthTag(), ciphertext]);
-}
 export function extractCloudMemoryText(content = {}) {
   return String(content.conversation || content.extendedTextMessage?.text || content.imageMessage?.caption
     || content.videoMessage?.caption || content.documentMessage?.caption
@@ -96,9 +71,6 @@ export function createOutgoingMessageArchiveRecord({ recipient, payload = {}, se
   };
 }
 export function resolveCloudMemoryStorageConfig(env = process.env, requestedProvider = null) {
-  const keyValue = String(env.CLOUD_MEMORY_ENCRYPTION_KEY || '').trim();
-  const key = /^[a-f0-9]{64}$/i.test(keyValue) ? Buffer.from(keyValue, 'hex') : Buffer.from(keyValue, 'base64');
-  const encryptionKey = key.length === 32 ? key : null;
   const tigrisPresent = ['CLOUD_MEMORY_S3_ACCESS_KEY_ID', 'CLOUD_MEMORY_S3_SECRET_ACCESS_KEY', 'CLOUD_MEMORY_S3_BUCKET', 'CLOUD_MEMORY_S3_ENDPOINT', 'CLOUD_MEMORY_S3_REGION',
     'TIGRIS_ACCESS_KEY_ID', 'TIGRIS_SECRET_ACCESS_KEY', 'TIGRIS_BUCKET', 'TIGRIS_ENDPOINT', 'TIGRIS_REGION']
     .some((name) => String(env[name] || '').trim());
@@ -116,7 +88,7 @@ export function resolveCloudMemoryStorageConfig(env = process.env, requestedProv
     if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
         !access || !secret || !/^[a-z0-9][a-z0-9._-]{1,62}$/i.test(bucket) || !region) return null;
     endpoint.pathname = endpoint.pathname.replace(/\/+$/g, '');
-    return { provider, access, secret, bucket, endpoint, region, key: encryptionKey,
+    return { provider, access, secret, bucket, endpoint, region,
       prefix: String(env.CLOUD_MEMORY_PREFIX || 'spi-tech-memory-tigris').replace(/^\/+|\/+$/g, '') };
   }
 
@@ -127,16 +99,16 @@ export function resolveCloudMemoryStorageConfig(env = process.env, requestedProv
     const bucket = String(env.CLOUDFLARE_R2_BUCKET || '').trim();
     if (!/^[a-f0-9]{32}$/i.test(account) || !access || !secret || !/^[a-z0-9][a-z0-9._-]{1,62}$/i.test(bucket)) return null;
     return { provider, access, secret, bucket, endpoint: new URL('https://' + account + '.r2.cloudflarestorage.com'),
-      region: 'auto', key: encryptionKey,
+      region: 'auto',
       prefix: String(env.CLOUD_MEMORY_PREFIX || 'spi-tech-memory').replace(/^\/+|\/+$/g, '') };
   }
   return null;
 }
 function config() { return resolveCloudMemoryStorageConfig(); }
-function decodePendingRecord(value, key) {
+function decodePendingRecord(value) {
   const bytes = Buffer.from(value);
-  const plain = bytes.subarray(0, 4).toString() === 'STM1' ? decryptCloudMemoryBytes(bytes, key) : bytes;
-  return JSON.parse(plain.toString('utf8'));
+  if (bytes.subarray(0, 4).toString() === 'STM1') throw new Error('Legacy encrypted archive record is preserved but is not readable by this version.');
+  return JSON.parse(bytes.toString('utf8'));
 }
 export function isCloudMemoryConfigured() { return Boolean(config() && process.env.DATABASE_URL); }
 function db() {
@@ -253,7 +225,7 @@ async function ensureRecall(p) {
   }
   await recallReady;
 }
-export function createCloudMemoryRecallTerms(value, key = parseCloudMemoryKey()) {
+export function createCloudMemoryRecallTerms(value, key = null) {
   return [...new Set(String(value || '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])]
     .slice(0, 80)
     .map((term) => key && key.length === 32 ? mac(key, term, 'hex') : hash(term));
@@ -297,7 +269,7 @@ export async function queueCloudMemoryMessage(record) {
 }
 const dayKey = (value) => new Date(value).toISOString().slice(0, 10);
 async function uploadBatch(rows, c) {
-  const records = rows.map((row) => decodePendingRecord(row.ciphertext, c.key));
+  const records = rows.map((row) => decodePendingRecord(row.ciphertext));
   const compressed = gzipSync(Buffer.from(records.map((item) => JSON.stringify(item)).join('\n') + '\n'));
   const batchId = hash(rows.map((row) => row.id).sort().join('\n')).slice(0, 32);
   const first = rows[0];
@@ -480,19 +452,20 @@ export async function searchCloudMemoryMessages({
   );
   for (const row of pending.rows) {
     try {
-      const record = decodePendingRecord(row.ciphertext, c.key);
+      const record = decodePendingRecord(row.ciphertext);
       if (direction && record.direction !== direction) continue;
       if (senderId && record.senderId !== senderId) continue;
       const searchable = [record.text, record.senderName, record.senderId, record.messageType].join(' ').toLowerCase();
       const score = terms.filter((term) => searchable.includes(term)).length;
       if (order !== 'relevance' || !terms.length || score > 0) matches.push({ record, score });
     } catch (error) {
-      console.warn('A pending cloud-memory record could not be decrypted during recall:', error.message);
+      console.warn('A pending cloud-memory record is unreadable during recall:', error.message);
     }
   }
   for (const item of objects.rows) {
     const downloaded = await objectStorage('GET', item.object_key, null, item.storage_provider || 'r2');
-    const compressed = downloaded.subarray(0, 4).toString() === 'STM1' ? decryptCloudMemoryBytes(downloaded, resolveCloudMemoryStorageConfig(process.env, item.storage_provider || 'r2')?.key || c.key) : downloaded;
+    const compressed = downloaded.subarray(0, 4).toString() === 'STM1' ? null : downloaded;
+    if (!compressed) { console.warn('A legacy encrypted cloud archive object is preserved but cannot be read by this version:', item.object_key); continue; }
     for (const line of gunzipSync(compressed).toString('utf8').split('\n')) {
       if (!line) continue;
       const record = JSON.parse(line);
@@ -514,7 +487,7 @@ const FAST_RECALL_MAX_ROWS = 25000;
 let lastRecallCleanupAt = 0;
 
 /**
- * Return a bounded, encrypted-at-rest recent/relevant context slice.
+ * Return a bounded, recent/relevant context slice.
  * This is a rebuildable speed layer; the permanent object archive is untouched.
  * Conversation hashes prevent cross-chat retrieval and terms are HMACed so the
  * database index does not reveal plaintext search words.
@@ -525,7 +498,7 @@ export async function getFastCloudMemoryContext({ conversationId, query = '', li
   const p = await ensure();
   await ensureRecall(p);
   const conversationHash = hash(conversationId.toLowerCase());
-  const terms = createCloudMemoryRecallTerms(query, c.key)
+  const terms = createCloudMemoryRecallTerms(query, null)
     .slice(0, 12);
   const rows = await p.query(
     "SELECT ciphertext, message_at, (terms && $2::text[]) AS matched FROM public.spi_tech_cloud_memory_recall WHERE conversation_hash=$1 AND scope='private' AND message_at >= now() - interval '30 days' AND (terms && $2::text[] OR message_at >= now() - interval '24 hours') ORDER BY (terms && $2::text[]) DESC, message_at DESC LIMIT $3",
@@ -538,7 +511,7 @@ export async function getFastCloudMemoryContext({ conversationId, query = '', li
       if (record.scope !== 'private' || String(record.conversationId || '').toLowerCase() !== conversationId.toLowerCase()) continue;
       records.push(record);
     } catch (error) {
-      console.warn('A fast-recall cache record could not be decrypted:', error.message);
+      console.warn('A legacy fast-recall cache record is unreadable:', error.message);
     }
   }
   if (Date.now() - lastRecallCleanupAt > 60 * 60 * 1000) {
