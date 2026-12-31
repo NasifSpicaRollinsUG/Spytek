@@ -9,14 +9,14 @@ export const MAX_STATUS_MEDIA_BYTES = 2 * 1024 * 1024;
 const inFlight = new Set();
 
 function normalizeJid(value) {
-  return String(value || '').trim().toLowerCase().replace(/:\\d+(?=@)/, '');
+  return String(value || '').trim().toLowerCase().replace(/:\d+(?=@)/, '');
 }
 
 export function isValidStatusReaction(value) {
   const emoji = String(value || '').trim();
   if (!emoji || emoji.length > 16) return false;
   const segments = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(emoji)];
-  return segments.length === 1 && /\\p{Extended_Pictographic}/u.test(emoji);
+  return segments.length === 1 && /\p{Extended_Pictographic}/u.test(emoji);
 }
 
 export function hasSupportedStatusContent(record = {}) {
@@ -49,7 +49,7 @@ export function parseStatusInteractionDecision(raw, { kind = 'personal', hasCont
 }
 
 function normalizePhoneDigits(value) {
-  let digits = String(value || '').replace(/\\D/g, '');
+  let digits = String(value || '').replace(/\D/g, '');
   if (digits.startsWith('2560')) digits = '256' + digits.slice(4);
   return digits;
 }
@@ -85,7 +85,7 @@ function buildStatusPrompt(record, verifiedOwner, retry = false) {
     'Media type: ' + String(record.mediaType || 'unknown'),
     'Media download policy: never download more than ' + MAX_STATUS_MEDIA_BYTES + ' bytes (2 MiB). This implementation does not download Status media; use only supplied text/captions and media-type metadata.',
     'Text/caption: ' + String(record.text || '').slice(0, 1600)
-  ].filter(Boolean).join('\\n');
+  ].filter(Boolean).join('\n');
 }
 
 async function claimStatus(recordId) {
@@ -147,8 +147,8 @@ export async function processStatusInteraction(sock, message) {
     if (!record || !record.messageKey?.participant || !record.messageKey?.id || !hasSupportedStatusContent(record)) return { status: 'no-usable-content' };
     if (!await claimStatus(recordId)) return { status: 'already-processed' };
 
-    const systemPrompt = ABBIE_PERSONA_INSTRUCTIONS + '\\n\\n' + PERSONALIZATION_CORE_INSTRUCTIONS +
-      '\\n\\nSTATUS INTERACTION POLICY: Think through identity, available evidence, context, relevance, privacy and boundaries before selecting a response. Every eligible Status requires a response. Do not reveal analysis. Return only the requested JSON.';
+    const systemPrompt = ABBIE_PERSONA_INSTRUCTIONS + '\n\n' + PERSONALIZATION_CORE_INSTRUCTIONS +
+      '\n\nSTATUS INTERACTION POLICY: Think through identity, available evidence, context, relevance, privacy and boundaries before selecting a response. Every eligible Status requires a response. Do not reveal analysis. Return only the requested JSON.';
     let decision = { action: 'none' };
     for (let attempt = 0; attempt < 2 && decision.action === 'none'; attempt += 1) {
       const raw = await generateAIText({
