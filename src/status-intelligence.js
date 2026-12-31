@@ -202,7 +202,8 @@ export function formatRecentStatusUpdates(records = []) {
   const footer = [
     '',
     'Media files are not downloaded. Status content is kept separate from chats, Abbie/Mine memories and general learning.',
-    'Use "!statuses clear" to clear this list.'
+    'Use "!statuses clear" to clear this list.',
+    'Use "!statuses interactions off" to pause automatic reactions and replies, or "!statuses interactions on" to resume.'
   ];
   for (const record of records) {
     const author = record.authorName || record.authorId || 'Unknown contact';
