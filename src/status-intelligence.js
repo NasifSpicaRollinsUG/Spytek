@@ -72,7 +72,7 @@ function extractStatusText(content = {}) {
 function extractStatusMediaType(content = {}) {
   for (const [field, type] of [
     ['imageMessage', 'image'],
-    ['videoMessage', 'video'],
+    ['videoMessage', content.videoMessage?.gifPlayback ? 'gif' : 'video'],
     ['audioMessage', 'audio'],
     ['documentMessage', 'document'],
     ['stickerMessage', 'sticker']
