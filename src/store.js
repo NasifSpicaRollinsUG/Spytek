@@ -187,13 +187,14 @@ function serialize(operation) {
         STORE_LOCK_NAMESPACE,
         STORE_LOCK_ID
       ]);
-      const value = await storeTransaction.run({ pool, client }, operation);
+      const transactionContext = { pool, client, storeCacheRaw: null };
+      const value = await storeTransaction.run(transactionContext, operation);
       await client.query('COMMIT');
       // Publish the new snapshot only after the transaction commits. A failed
       // write must never poison the process-local read cache.
       storeCacheGeneration += 1;
-      if (storeTransaction.getStore()?.storeCacheRaw) {
-        storeCacheRaw = storeTransaction.getStore().storeCacheRaw;
+      if (transactionContext.storeCacheRaw) {
+        storeCacheRaw = transactionContext.storeCacheRaw;
         storeCacheAt = Date.now();
       } else {
         storeCacheRaw = null;
