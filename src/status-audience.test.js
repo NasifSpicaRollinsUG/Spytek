@@ -51,7 +51,7 @@ test('owner is privately mentionable without being re-added to the privacy-selec
   });
   tracker.recordPrivacy({ mode: 'all' });
   tracker.beginFullContactSync();
-  tracker.recordContacts([{ id: lid }, { id: friendLid }]);
+  tracker.recordContacts([{ id: ownerLid }, { id: friendLid }]);
   tracker.recordMapping({ lid: ownerLid, pn: first });
   tracker.recordMapping({ lid: friendLid, pn: second });
   tracker.completeFullContactSync();
