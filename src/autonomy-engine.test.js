@@ -6,7 +6,8 @@ import {
   getStatusPostsToday,
   canPublishStatusToday,
   recordStatusPostForDay,
-  MAX_STATUS_POSTS_PER_DAY
+  MAX_STATUS_POSTS_PER_DAY,
+  parseAutonomyDecision
 } from './autonomy-engine.js';
 
 test('Status publishing requires the recorded owner approval and enable flag', () => {
@@ -81,4 +82,19 @@ test('owner birthday is a private annual Status occasion alongside Africa Day', 
   assert.equal(birthday.scope, 'Owner birthday');
   assert.match(birthday.context, /birthday Status/);
   assert.deepEqual(getStatusCalendarContext('2027-05-24', '05-25').observances, []);
+});
+
+
+test('Status image captions may be omitted or kept short and conversational', () => {
+  assert.deepEqual(parseAutonomyDecision(JSON.stringify({
+    action: 'status_image', text: '', prompt: 'A candid garden portrait in warm light'
+  })), {
+    action: 'status_image', text: '', prompt: 'A candid garden portrait in warm light'
+  });
+  assert.equal(parseAutonomyDecision(JSON.stringify({
+    action: 'status_image', text: 'A little sunshine ☀️', prompt: 'A candid garden portrait in warm light'
+  })).text, 'A little sunshine ☀️');
+  assert.equal(parseAutonomyDecision(JSON.stringify({
+    action: 'status_image', text: 'x'.repeat(161), prompt: 'A candid garden portrait in warm light'
+  })), null);
 });
