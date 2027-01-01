@@ -16,6 +16,7 @@ import { getRetryAfterMs, getRetryDelayMs, isRetryableProviderStatus, shouldRetr
 import { queueEvictedConversationMessages, updateConversationMemory, formatConversationMemoryForPrompt } from './conversation-memory.js';
 import { buildPrivateConversationTurn, parsePrivateConversationDecision, commitPrivateConversationTurn, clearPrivateConversationState } from './conversation-core.js';
 import { parseResearchRequest, parseExplicitResearchIntent, researchQuestion, formatResearchEvidence, saveResearchKnowledge, retrieveUniversalLearnings, saveUniversalLearning } from './research.js';
+import { buildHistoricalArchiveFallback } from './archive-lookup-policy.js';
 import { UNIVERSAL_LEARNING_INSTRUCTIONS, formatUniversalLearningContext, buildUniversalLessonPrompt, parseUniversalLesson, shouldCacheResearchAnswer } from './universal-learning.js';
 import { boundAIRequestPayload, estimateAIRequestCharacters } from './ai-prompt-budget.js';
 import { parseConversationalLearningRequest, parseLanguageResearchRequest, describeConversationTime, buildConversationalLearningSearchText, retrieveConversationalLessons, formatConversationalLessons, saveConversationalLesson, shouldSelfLearnLateNightGreeting } from './conversational-learning.js';
@@ -1857,6 +1858,12 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     console.error('Spi_tech private conversation core error:', error.message);
   }
 
+  const archiveFallback = !isMine ? buildHistoricalArchiveFallback(text, archiveContext) : null;
+  if (archiveFallback) {
+    rememberBotReply(chatId, archiveFallback);
+    console.info('Spi_tech answered a historical personal-fact question from the durable archive without an AI-provider request.');
+    return archiveFallback;
+  }
   const reply = resolvePrivateReply(null);
   rememberBotReply(chatId, reply);
   return reply;
