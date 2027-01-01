@@ -432,11 +432,18 @@ export function formatHumanMirrorUserProfile(value) {
   for (const item of state.hypotheses) lines.push('• Tentative ' + item.category + ': ' + item.value + ' (' + Math.round(item.confidence * 100) + '%; expires ' + new Date(item.expiresAt).toISOString().slice(0, 10) + ')');
   for (const item of state.goals) lines.push('• Goal (' + item.status + '): ' + item.value);
   for (const item of state.situationalContext) lines.push('• Temporary context — ' + item.topic + ': ' + item.detail + ' (expires ' + new Date(item.expiresAt).toISOString().slice(0, 10) + ')');
-  if (!state.communicationStyle.length && !state.observations.length && !state.hypotheses.length && !state.goals.length && !state.situationalContext.length) {
+  for (const item of state.reasoningStances) lines.push('• Reasoning stance — ' + item.topic + ': ' + item.stance + ' (' + Math.round(item.confidence * 100) + '% confidence)');
+  for (const item of state.openThreads) lines.push('• Open thread: ' + item);
+  if (state.relationship.events.length) lines.push('Relationship events recorded: ' + state.relationship.events.length);
+  if (state.emotionalContext.cue !== 'neutral') lines.push('Recent emotional context: ' + state.emotionalContext.cue + ' (temporary)');
+  const hasProfile = state.communicationStyle.length || state.observations.length || state.hypotheses.length ||
+    state.goals.length || state.situationalContext.length || state.reasoningStances.length ||
+    state.openThreads.length || state.relationship.events.length;
+  if (!hasProfile) {
     lines.push('No durable preferences, goals, or current context have been saved yet.');
   }
   lines.push('', 'You can correct me naturally at any time. Use !personalization clear to remove this conversation profile.');
-  return lines.join('\\n').slice(0, 3000);
+  return lines.join('\n').slice(0, 3000);
 }
 
 export function formatHumanMirrorSelfModelContext(value, personaLabel = 'Abbie') {
