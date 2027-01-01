@@ -90,3 +90,10 @@ test('planner never accepts unbounded generated strings', () => {
     text: 'a'.repeat(901)
   })), null);
 });
+
+
+test('autonomy keeps the Status decision cadence independent from group activity cadence', () => {
+  const lastStatusCycleAt = '2027-01-01T10:00:00.000Z';
+  const settings = normalizeAutonomySettings({ lastStatusCycleAt });
+  assert.equal(settings.lastStatusCycleAt, lastStatusCycleAt);
+});

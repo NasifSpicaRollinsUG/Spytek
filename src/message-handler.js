@@ -48,7 +48,7 @@ import {
   clearVolatileContext,
 } from './brain.js';
 
-import { handleOwnerCommand, handleOwnerVoiceModerationCommand, handlePendingRulebookImport, parseVoiceInfoCommand } from './owner-commands.js';
+import { handleOwnerCommand, handleOwnerVoiceModerationCommand, handlePendingRulebookImport, parseVoiceInfoCommand, normalizeOwnerCommandText } from './owner-commands.js';
 import { prepareConversationalOwnerRequest } from './abbie-conversational-owner.js';
 import { processIncomingMedia, downloadMineArchiveMedia } from './media.js';
 import { parseGenerateCommand, isImageEditPrompt, generateAndSendImage } from './image-generation.js';
@@ -466,6 +466,7 @@ async function handleMessageInternal(sock, message) {
   // The owner's private chat is Spi_tech's control centre.
   if (remoteJid.endsWith('@s.whatsapp.net') || remoteJid.endsWith('@lid')) {
     let privateText = getText(message).trim();
+    const privateCommandText = normalizeOwnerCommandText(privateText);
     let personalLearningText = privateText;
 
     const ownerDigits = normalizeLearningNumber(process.env.OWNER_PHONE_NUMBER);
@@ -569,7 +570,7 @@ async function handleMessageInternal(sock, message) {
       });
     }
 
-    if (isOwner && !privateText.startsWith(prefix)) {
+    if (isOwner && !privateCommandText.startsWith(prefix)) {
       const ownerSettings = await getBotSettings();
       const testMode = ownerSettings.mineTestMode || {};
       if (isMineTestModeActive(testMode)) {
@@ -930,7 +931,7 @@ async function handleMessageInternal(sock, message) {
     // Route them before the owner-only command router so !checkins is not
     // mistaken for an unknown owner command.
     await recordPrivateCheckinActivity(remoteJid, privateAliases);
-    const conversationalOwnerRequest = isOwner && !privateText.startsWith(prefix)
+    const conversationalOwnerRequest = isOwner && !privateCommandText.startsWith(prefix)
       ? prepareConversationalOwnerRequest(replyJid, privateText)
       : null;
 
@@ -938,14 +939,14 @@ async function handleMessageInternal(sock, message) {
       await sock.sendMessage(replyJid, { text: conversationalOwnerRequest.reply });
       return;
     }
-    if (privateText.startsWith(prefix) &&
+    if (privateCommandText.startsWith(prefix) &&
         await handleCheckinsCommand(sock, replyJid, privateAliases, privateText, prefix)) return;
     if (conversationalOwnerRequest?.checkinsCommand &&
         await handleCheckinsCommand(sock, replyJid, privateAliases, prefix + 'checkins ' + conversationalOwnerRequest.checkinsCommand, prefix)) return;
 
     if (isOwner && await handlePendingRulebookImport(sock, replyJid, privateText, prefix)) return;
 
-    if (privateText.startsWith(prefix)) {
+    if (privateCommandText.startsWith(prefix)) {
       console.info('[OWNER_COMMAND_MATCH_DIAG]', JSON.stringify({
         ownerConfigured: Boolean(ownerDigits),
         ownerMatched: isOwner,
@@ -958,7 +959,7 @@ async function handleMessageInternal(sock, message) {
       }));
     }
 
-    if (!isOwner && privateText.startsWith(prefix)) {
+    if (!isOwner && privateCommandText.startsWith(prefix)) {
       const requestedCommand = privateText.slice(prefix.length).trim();
       if (/^phone(?:\s+.*)?$/i.test(requestedCommand)) {
         await sock.sendMessage(replyJid, {
@@ -968,7 +969,7 @@ async function handleMessageInternal(sock, message) {
       }
     }
 
-    if (isOwner && (privateText.startsWith(prefix) || conversationalOwnerRequest?.command)) {
+    if (isOwner && (privateCommandText.startsWith(prefix) || conversationalOwnerRequest?.command)) {
       console.info('[OWNER_CHAT_DIAG]', JSON.stringify({
         incoming: jidKind(remoteJid),
         alternate: jidKind(message.key?.remoteJidAlt),
@@ -978,7 +979,7 @@ async function handleMessageInternal(sock, message) {
         botPhone: jidKind(sock.user?.id),
         botLid: jidKind(sock.user?.lid)
       }));
-      const ownerCommandText = privateText.startsWith(prefix) ? privateText.slice(prefix.length).trim() : conversationalOwnerRequest.command;
+      const ownerCommandText = privateCommandText.startsWith(prefix) ? privateCommandText.slice(prefix.length).trim() : conversationalOwnerRequest.command;
       const statusInteractionsCommand = ownerCommandText.match(/^statuses\s+interactions\s+(on|off)$/i);
       if (statusInteractionsCommand) {
         const enabled = statusInteractionsCommand[1].toLowerCase() === 'on';
@@ -1107,15 +1108,21 @@ async function handleMessageInternal(sock, message) {
         }
         return;
       }
-      const handled = await handleOwnerCommand(sock, replyJid, ownerCommandText, prefix);
-      if (handled) return;
-      return sock.sendMessage(replyJid, { text: `Unknown owner command. Send ${prefix}help to see the control panel.` });
+      try {
+        const handled = await handleOwnerCommand(sock, replyJid, ownerCommandText, prefix);
+        if (handled) return;
+        console.warn('Owner command was not recognised:', ownerCommandText.split(' ')[0] || '(empty)');
+        return sock.sendMessage(replyJid, { text: `Unknown owner command. Send ${prefix}help to see the control panel.` });
+      } catch (error) {
+        console.error('Owner command failed:', ownerCommandText.split(' ')[0] || '(empty)', error?.message || error);
+        return sock.sendMessage(replyJid, { text: 'That command failed before it could complete. Please try again; the failure has been logged for repair.' });
+      }
     }
 
     // The verified owner can always use private AI. When private AI is disabled
     // for other contacts, still acknowledge their message without processing it.
     const settings = await getBotSettings();
-    if (privateText.startsWith(prefix)) return;
+    if (privateCommandText.startsWith(prefix)) return;
     if (!isOwner && !isLearningOwner && !settings.privateEnabled) {
       await sock.sendMessage(replyJid, {
         text: 'Private chat replies are currently disabled.'

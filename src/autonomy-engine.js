@@ -6,6 +6,8 @@ import { createVoiceNote } from './voice.js';
 import { getStatusCalendarContext } from './status-calendar.js';
 
 const CYCLE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const STATUS_CYCLE_INTERVAL_MS = 60 * 60 * 1000;
+const STATUS_AUDIENCE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const STATUS_RETRY_INTERVAL_MS = 15 * 60 * 1000;
 const GROUP_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const MAX_STATUS_POSTS_PER_DAY = 2;
@@ -20,6 +22,7 @@ export const DEFAULT_AUTONOMY_SETTINGS = Object.freeze({
   statusPublisherApprovalVersion: 0,
   statusPostsByDate: {},
   lastCycleAt: null,
+  lastStatusCycleAt: null,
   lastStatusAt: null,
   lastGroupActions: {},
   audit: []
@@ -34,7 +37,9 @@ export function normalizeAutonomySettings(value = {}) {
     scope: 'all_authorized',
     // A legacy true flag is not authorisation. Publishing requires a separate
     // one-time owner approval and a current, fully resolved WhatsApp audience.
-    statusAutoPublish: source.statusAutoPublish === true && source.statusPublisherAuthorized === true,
+    statusAutoPublish: source.statusAutoPublish === true
+      && source.statusPublisherAuthorized === true
+      && Number(source.statusPublisherApprovalVersion) >= 1,
     statusPublisherAuthorized: source.statusPublisherAuthorized === true,
     statusPublisherApprovalVersion: Math.max(0, Math.floor(Number(source.statusPublisherApprovalVersion) || 0)),
     // Legacy readiness was process-local and could become stale after a restart.
@@ -242,7 +247,7 @@ async function scheduleStatusRetry(now = Date.now()) {
     ...current,
     autonomy: {
       ...normalizeAutonomySettings(current.autonomy),
-      lastCycleAt: new Date(safeNow - CYCLE_INTERVAL_MS + STATUS_RETRY_INTERVAL_MS).toISOString()
+      lastStatusCycleAt: new Date(safeNow - STATUS_CYCLE_INTERVAL_MS + STATUS_RETRY_INTERVAL_MS).toISOString()
     }
   }));
 }
@@ -284,9 +289,18 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
       return false;
     }
 
-    let diagnostics;
+    let diagnostics = typeof tracker.getDiagnostics === 'function' ? tracker.getDiagnostics() : null;
+    const snapshotAt = Date.parse(diagnostics?.privacyUpdatedAt || '');
+    const snapshotFresh = diagnostics?.statusPrivacySynced === true
+      && diagnostics?.contactsComplete === true
+      && Number.isFinite(snapshotAt)
+      && Date.now() - snapshotAt <= STATUS_AUDIENCE_MAX_AGE_MS;
     try {
-      diagnostics = await refreshAudience();
+      // Reuse a complete, recent snapshot. Forcing a full WhatsApp app-state
+      // resync before every Status creates unnecessary traffic and can amplify
+      // the same app-state/pre-key instability that affects reconnects. Live
+      // privacy/contact/mapping events continue updating or invalidating tracker.
+      if (!snapshotFresh) diagnostics = await refreshAudience();
     } catch (error) {
       await recordAudit(auditEntry('status_cycle', 'audience_sync_failed', {
         scope: 'status',
@@ -431,24 +445,36 @@ export async function processAutonomyCycle(sock, now = Date.now(), publisherCont
     if (!settings.enabled) return { skipped: true, groupActions: 0, statusPublished: false };
     const timestamp = now instanceof Date ? now.getTime() : Number(now);
     const safeNow = Number.isFinite(timestamp) ? timestamp : Date.now();
-    if (safeNow - new Date(settings.lastCycleAt || 0).getTime() < CYCLE_INTERVAL_MS) {
+    const groupDue = safeNow - new Date(settings.lastCycleAt || 0).getTime() >= CYCLE_INTERVAL_MS;
+    const statusDue = safeNow - new Date(settings.lastStatusCycleAt || 0).getTime() >= STATUS_CYCLE_INTERVAL_MS;
+    if (!groupDue && !statusDue) {
       return { skipped: true, groupActions: 0, statusPublished: false };
     }
 
-    await updateBotSettings((current) => ({
-      ...current,
-      autonomy: { ...normalizeAutonomySettings(current.autonomy), lastCycleAt: new Date(safeNow).toISOString() }
-    }));
+    if (groupDue || statusDue) {
+      await updateBotSettings((current) => ({
+        ...current,
+        autonomy: {
+          ...normalizeAutonomySettings(current.autonomy),
+          ...(groupDue ? { lastCycleAt: new Date(safeNow).toISOString() } : {}),
+          ...(statusDue ? { lastStatusCycleAt: new Date(safeNow).toISOString() } : {})
+        }
+      }));
+    }
 
     let groupActions = 0;
     let statusPublished = false;
-    try { groupActions = await runGroupAutonomy(sock, safeNow); }
-    catch (error) {
-      await recordAudit(auditEntry('group_cycle', 'failed', { error: String(error?.message || error).slice(0, 240) }));
+    if (groupDue) {
+      try { groupActions = await runGroupAutonomy(sock, safeNow); }
+      catch (error) {
+        await recordAudit(auditEntry('group_cycle', 'failed', { error: String(error?.message || error).slice(0, 240) }));
+      }
     }
-    try { statusPublished = await runStatusAutonomy(sock, safeNow, publisherContext || sock.spiTechStatusPublisher || {}); }
-    catch (error) {
-      await recordAudit(auditEntry('status_cycle', 'failed', { error: String(error?.message || error).slice(0, 240) }));
+    if (statusDue) {
+      try { statusPublished = await runStatusAutonomy(sock, safeNow, publisherContext || sock.spiTechStatusPublisher || {}); }
+      catch (error) {
+        await recordAudit(auditEntry('status_cycle', 'failed', { error: String(error?.message || error).slice(0, 240) }));
+      }
     }
     return { skipped: false, groupActions, statusPublished };
   } finally {
@@ -466,6 +492,7 @@ export async function getAutonomyStatus() {
     statusPostsToday: getStatusPostsToday(settings),
     maxStatusPostsPerDay: MAX_STATUS_POSTS_PER_DAY,
     lastCycleAt: settings.lastCycleAt,
+    lastStatusCycleAt: settings.lastStatusCycleAt,
     lastStatusAt: settings.lastStatusAt,
     audit: settings.audit.slice(-20).reverse()
   };
@@ -483,7 +510,7 @@ export async function updateAutonomyControls(patch = {}) {
     autonomy: {
       ...normalizeAutonomySettings(settings.autonomy),
       ...patch,
-      ...(patch.statusAutoPublish === true ? { statusPublisherAuthorized: true, statusPublisherApprovalVersion: 1, lastCycleAt: null } : {}),
+      ...(patch.statusAutoPublish === true ? { statusPublisherAuthorized: true, statusPublisherApprovalVersion: 1, lastCycleAt: null, lastStatusCycleAt: null } : {}),
       ...(patch.statusPublisherAuthorized === false ? { statusAutoPublish: false } : {}),
       scope: 'all_authorized'
     }
