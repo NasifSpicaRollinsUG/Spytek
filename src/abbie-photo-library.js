@@ -61,3 +61,10 @@ export async function removeAbbieGalleryPhoto(id) {
   const result = await db.query("DELETE FROM public.spi_tech_abbie_photos WHERE id = $1 AND category = 'gallery' RETURNING id", [String(id || '').trim()]);
   return result.rowCount > 0;
 }
+
+export async function getAbbiePhotoForSelfPost() {
+  const db = await database();
+  const gallery = await db.query("SELECT id, mime_type AS \"mimeType\", image_bytes AS bytes, sha256, byte_length AS \"byteLength\" FROM public.spi_tech_abbie_photos WHERE category = 'gallery' ORDER BY random() LIMIT 1");
+  if (gallery.rows[0]) return gallery.rows[0];
+  return getAbbieMasterPhoto();
+}
