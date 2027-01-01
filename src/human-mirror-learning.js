@@ -62,8 +62,8 @@ export function shouldExtractHumanMirrorMemory({ latestMessage = '', transcript 
   if (explicitSelfStatement.test(latest)) return true;
   const previousAssistantQuestion = [...(Array.isArray(transcript) ? transcript : [])].reverse()
     .find((entry) => entry?.role === 'assistant' && /[?]\s*$/.test(String(entry?.text || '').trim()));
-  const archivedQuestion = String(relevantHistory || '').split('\\n').reverse()
-    .map((line) => line.match(/\\]\\s+Spi_tech:\\s+(.+\\?)\\s*$/i)?.[1] || '')
+  const archivedQuestion = String(relevantHistory || '').split('\n').reverse()
+    .map((line) => line.match(/\]\s+Spi_tech:\s+(.+\?)\s*$/i)?.[1] || '')
     .find(Boolean);
   const question = String(previousAssistantQuestion?.text || archivedQuestion || '');
   if (!question) return false;
