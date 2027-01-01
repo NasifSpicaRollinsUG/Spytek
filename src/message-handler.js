@@ -1163,7 +1163,7 @@ async function handleMessageInternal(sock, message) {
 
     // Serve the exact stored master bytes for direct photo requests. Never run
     // the master through an image model, resize pipeline, or editing provider.
-    if (/\\b(?:send|show|share|give)\s+(?:me\s+)?(?:your|abbie'?s?)\s+(?:photo|picture|pic|photograph)\\b|\\bwhat\s+do\s+you\s+look\s+like\\b/i.test(privateText)) {
+    if (/\b(?:send|show|share|give)\s+(?:me\s+)?(?:your|abbie'?s?)\s+(?:photo|picture|pic|photograph)\b|\bwhat\s+do\s+you\s+look\s+like\b/i.test(privateText)) {
       const master = await getAbbieMasterPhoto();
       if (!master) {
         await sock.sendMessage(replyJid, { text: 'I do not have my protected original photo registered yet.' });
