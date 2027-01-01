@@ -30,17 +30,17 @@ test('daily Status key follows the Kampala calendar rather than UTC', () => {
   assert.equal(getKampalaDateKey(utcDate), '2027-01-01');
 });
 
-test('daily Status limit is a ceiling of two, not a posting target', () => {
+test('daily Status limit is a ceiling of five, not a posting target', () => {
   const now = new Date('2026-12-31T21:30:00.000Z');
-  const settings = { statusPostsByDate: { '2027-01-01': 1 } };
-  assert.equal(MAX_STATUS_POSTS_PER_DAY, 2);
-  assert.equal(getStatusPostsToday(settings, now), 1);
+  const settings = { statusPostsByDate: { '2027-01-01': 4 } };
+  assert.equal(MAX_STATUS_POSTS_PER_DAY, 5);
+  assert.equal(getStatusPostsToday(settings, now), 4);
   assert.equal(canPublishStatusToday(settings, now), true);
 
-  const second = recordStatusPostForDay(settings, now);
-  assert.equal(getStatusPostsToday(second, now), 2);
-  assert.equal(canPublishStatusToday(second, now), false);
-  assert.equal(recordStatusPostForDay(second, now), null);
+  const fifth = recordStatusPostForDay(settings, now);
+  assert.equal(getStatusPostsToday(fifth, now), 5);
+  assert.equal(canPublishStatusToday(fifth, now), false);
+  assert.equal(recordStatusPostForDay(fifth, now), null);
 });
 
 test('new Kampala day starts a fresh count and malformed keys are discarded', () => {

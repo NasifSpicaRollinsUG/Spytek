@@ -18,7 +18,7 @@ test('autonomy keeps Status publishing disabled until explicit approval and audi
   assert.equal(settings.statusAutoPublish, false);
   assert.equal(settings.statusPublisherAuthorized, false);
   assert.equal(settings.statusAudienceReady, false);
-  assert.equal(MAX_STATUS_POSTS_PER_DAY, 2);
+  assert.equal(MAX_STATUS_POSTS_PER_DAY, 5);
   assert.deepEqual(settings.lastGroupActions, {});
   assert.deepEqual(settings.audit, []);
   assert.equal(DEFAULT_AUTONOMY_SETTINGS.enabled, true);
@@ -56,17 +56,23 @@ test('legacy status enablement cannot bypass owner approval and audience readine
   assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true, statusPublisherApprovalVersion: 1, statusAudienceReady: true }).statusAutoPublish, true);
 });
 
-test('Status quota is a maximum of two per Kampala calendar day, not a 24-hour target', () => {
+test('Status quota is a maximum of five per Kampala calendar day, not a 24-hour target', () => {
   const first = new Date('2026-12-31T02:00:00.000Z');
   const second = new Date('2026-12-31T14:00:00.000Z');
   assert.equal(getKampalaDateKey(first), '2026-12-31');
   let state = normalizeAutonomySettings();
+  assert.equal(MAX_STATUS_POSTS_PER_DAY, 5);
   assert.equal(canPublishStatusToday(state, first), true);
   state = recordStatusPostForDay(state, first);
   assert.equal(getStatusPostsToday(state, second), 1);
   assert.equal(canPublishStatusToday(state, second), true);
   state = recordStatusPostForDay(state, second);
-  assert.equal(getStatusPostsToday(state, second), 2);
+  state = recordStatusPostForDay(state, second);
+  state = recordStatusPostForDay(state, second);
+  assert.equal(getStatusPostsToday(state, second), 4);
+  assert.equal(canPublishStatusToday(state, second), true);
+  state = recordStatusPostForDay(state, second);
+  assert.equal(getStatusPostsToday(state, second), 5);
   assert.equal(canPublishStatusToday(state, second), false);
   assert.equal(recordStatusPostForDay(state, second), null);
 });
