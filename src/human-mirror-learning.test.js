@@ -18,11 +18,14 @@ test('memory extraction input is bounded and includes existing profile for corre
   const input = buildHumanMirrorExtractionInput({
     latestMessage: 'I actually prefer short replies.',
     transcript: Array.from({ length: 30 }, (_, i) => ({ role: 'user', text: 'message ' + i })),
-    existingProfile: 'Communication: detailed'
+    existingProfile: 'Communication: detailed',
+    relevantHistory: 'Previously said wrestling is a favourite sport.'
   });
   assert.ok(input.length <= 6000);
   assert.match(input, /I actually prefer short replies/);
   assert.match(input, /Communication: detailed/);
+  assert.match(input, /Previously said wrestling/);
+  assert.doesNotThrow(() => JSON.parse(input));
   assert.match(HUMAN_MIRROR_EXTRACTION_PROMPT, /Never save passwords/);
 });
 
