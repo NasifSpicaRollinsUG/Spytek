@@ -973,7 +973,7 @@ async function handleMessageInternal(sock, message) {
 
     // Owner-managed, immutable Abbie photo library. Registration requires a
     // photo attached to the explicit command; image bytes are stored unchanged.
-    const abbiePhotoCommand = privateText.match(/^!abbie\\s+photo\\s+(add\\s+(master|gallery)|master|list|remove\\s+([a-f0-9-]{8,36}))\\s*$/i);
+    const abbiePhotoCommand = privateText.match(/^!abbie\s+photo\s+(add\s+(master|gallery)|master|list|remove\s+([a-f0-9-]{8,36}))\s*$/i);
     if (isOwner && abbiePhotoCommand) {
       const operation = String(abbiePhotoCommand[1] || '').toLowerCase();
       if (operation.startsWith('add ')) {
@@ -1001,7 +1001,7 @@ async function handleMessageInternal(sock, message) {
       if (operation === 'list') {
         const photos = await listAbbiePhotos();
         await sock.sendMessage(replyJid, { text: photos.length
-          ? 'Abbie photo library:\\n' + photos.map((item) => '• ' + item.id + ' — ' + item.category + ' — ' + Math.round(item.byteLength / 1024) + ' KB').join('\\n')
+          ? 'Abbie photo library:\n' + photos.map((item) => '• ' + item.id + ' — ' + item.category + ' — ' + Math.round(item.byteLength / 1024) + ' KB').join('\n')
           : 'Abbie’s photo library is empty.' });
         return;
       }
@@ -1163,7 +1163,7 @@ async function handleMessageInternal(sock, message) {
 
     // Serve the exact stored master bytes for direct photo requests. Never run
     // the master through an image model, resize pipeline, or editing provider.
-    if (/\\b(?:send|show|share|give)\\s+(?:me\\s+)?(?:your|abbie'?s?)\\s+(?:photo|picture|pic|photograph)\\b|\\bwhat\\s+do\\s+you\\s+look\\s+like\\b/i.test(privateText)) {
+    if (/\\b(?:send|show|share|give)\s+(?:me\s+)?(?:your|abbie'?s?)\s+(?:photo|picture|pic|photograph)\\b|\\bwhat\s+do\s+you\s+look\s+like\\b/i.test(privateText)) {
       const master = await getAbbieMasterPhoto();
       if (!master) {
         await sock.sendMessage(replyJid, { text: 'I do not have my protected original photo registered yet.' });
