@@ -111,6 +111,7 @@ test('uses Baileys real resolver for My contacts and My contacts except', () => 
   assert.equal(contactsResult.ready, true);
   assert.deepEqual(new Set(contactsResult.audience), new Set([contactLid, excludedLid]));
   assert.equal(contactsResult.audience.includes(ownerLid), false);
+  assert.equal(contactsResult.ownerMentionJid, ownerLid);
 
   tracker.recordPrivacy({ mode: 1, userJid: [excludedPn], customLists: [] }); // DENY_LIST
   const exceptResult = tracker.resolve([ownerPn, ownerLid]);
