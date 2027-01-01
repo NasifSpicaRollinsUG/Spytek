@@ -667,7 +667,13 @@ async function startWhatsApp() {
       if (sock === currentSock) statusAudienceTracker.invalidate('contacts_sync_requested');
     });
 
-    currentSock.ev.on('creds.update', saveCreds);
+    currentSock.ev.on('creds.update', () => {
+      // EventEmitter does not await async listeners. Catch persistence failures
+      // here so a transient PostgreSQL error cannot become an unhandled rejection.
+      void Promise.resolve()
+        .then(() => saveCreds())
+        .catch((error) => recordRuntimeError('WhatsApp credential persistence', error));
+    });
 
     currentSock.ev.on('connection.update', async (update) => {
       if (sock !== currentSock) return;
