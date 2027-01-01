@@ -57,9 +57,9 @@ test('specific personal-history questions are classified for archive search', ()
 
 test('historical fallback can answer a favourite-wrestler question from adjacent archived turns', () => {
   const archive = [
-    '[1 Jan 2027, 20:28:00; original ISO: 2027-01-01T17:28:00.000Z] Spi_tech: Who is your favorite wrestler?',
-    '[1 Jan 2027, 20:29:00; original ISO: 2027-01-01T17:29:00.000Z] Nasif: Seth Rollins',
-    '[1 Jan 2027, 20:30:00; original ISO: 2027-01-01T17:30:00.000Z] Spi_tech: He is elite in the ring.'
+    '[1 Jan 2027, 20:28:00; direction: outgoing; original ISO: 2027-01-01T17:28:00.000Z] Spi_tech: Who is your favorite wrestler?',
+    '[1 Jan 2027, 20:29:00; direction: incoming; original ISO: 2027-01-01T17:29:00.000Z] Nasif: Seth Rollins',
+    '[1 Jan 2027, 20:30:00; direction: outgoing; original ISO: 2027-01-01T17:30:00.000Z] Spi_tech: He is elite in the ring.'
   ].join('\n');
   assert.equal(
     buildHistoricalArchiveFallback('What did I tell you my favorite wrestler?', archive),
