@@ -40,6 +40,7 @@ import {
 } from './store.js';
 
 import { getFeatureUpdatesReply, trackFeatureAwarenessUser, setFeatureAwarenessOptOut, setGlobalFeatureAnnouncementsEnabled } from './feature-awareness.js';
+import { shouldSendPrivateProcessingErrorNotice } from './private-error-notice.js';
 
 import {
   think,
@@ -1355,9 +1356,13 @@ async function handleMessageInternal(sock, message) {
       await sendReplyByMode(sock, replyJid, answer, resolveReplyMode({ voiceRequested, incomingMediaKind: privateMedia?.kind }));
     } catch (error) {
       console.error('Spi_tech private message handler failed:', error.message);
-      await sock.sendMessage(replyJid, {
-        text: 'I received your message, but hit a temporary processing error. Please try again.'
-      }).catch((sendError) => console.error('Spi_tech private error notice failed:', sendError.message));
+      if (shouldSendPrivateProcessingErrorNotice(replyJid)) {
+        await sock.sendMessage(replyJid, {
+          text: 'I received your message, but hit a temporary processing error. Please try again.'
+        }).catch((sendError) => console.error('Spi_tech private error notice failed:', sendError.message));
+      } else {
+        console.warn('Spi_tech suppressed a repeated private processing-error notice for this chat.');
+      }
     }
     return;
   }
