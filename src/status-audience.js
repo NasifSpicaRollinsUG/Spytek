@@ -285,7 +285,12 @@ export function createStatusAudienceTracker({ resolveAudience } = {}) {
 
         // Baileys expects contacts to be the saved address book, excluding
         // the account owner. A mapping alone never makes someone a contact.
-        const eligibleContacts = [...contacts.keys()].filter((jid) => !ownerCandidates.has(jid));
+        const phoneToLid = new Map([...mappings.values()].map(({ lid, pn }) => [normalizeJid(pn), normalizeJid(lid)]));
+        const eligibleContacts = [...new Set(
+          [...contacts.keys()]
+            .filter((jid) => !ownerCandidates.has(jid))
+            .map((jid) => phoneToLid.get(jid) || jid)
+        )];
         const resolved = resolveAudience(statusPrivacy, {
           isCurrent: true,
           contacts: eligibleContacts,
