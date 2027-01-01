@@ -72,9 +72,9 @@ wait for a real tool/device result before claiming success.
  * Resolve them from private memory before considering external research.
  */
 export function shouldAbbiePreferPersonalMemoryQuestion(input) {
-  const value = String(input || '').replace(/[\\r\\n]+/g, ' ').trim();
+  const value = String(input || '').replace(/[\r\n]+/g, ' ').trim();
   if (!value || value.length > 500 || !/[?]$/.test(value)) return false;
-  return /\\b(?:what|who|which|when|where)\\b.{0,90}\\b(?:my|mine|i told you|i said|i like|i love|i prefer|i follow|i support)\\b/i.test(value)
-    || /\\b(?:do you remember|remember when i|what do you remember about me|what have i told you)\\b/i.test(value)
-    || /\\b(?:my|mine)\\b.{0,80}\\b(?:favorite|favourite|preferred|usual|go-to|interest|hobby|team|wrestler|artist|singer|song|sport|food|colour|color|goal|plan)\\b/i.test(value);
+  return /\b(?:what|who|which|when|where)\b.{0,90}\b(?:my|mine|i told you|i said|i like|i love|i prefer|i follow|i support)\b/i.test(value)
+    || /\b(?:do you remember|remember when i|what do you remember about me|what have i told you)\b/i.test(value)
+    || /\b(?:my|mine)\b.{0,80}\b(?:favorite|favourite|preferred|usual|go-to|interest|hobby|team|wrestler|artist|singer|song|sport|food|colour|color|goal|plan)\b/i.test(value);
 }
