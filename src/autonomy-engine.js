@@ -291,7 +291,7 @@ async function runGroupAutonomy(sock, now) {
   let actions = 0;
   let evaluations = 0;
   for (const groupInfo of groups) {
-    if (evaluations >= MAX_GROUP_EVALUATIONS_PER_CYCLE) break;
+    if (actions >= MAX_GROUP_ACTIONS_PER_CYCLE || evaluations >= MAX_GROUP_EVALUATIONS_PER_CYCLE) break;
     const groupId = groupInfo.id;
     if (!(await isGroupEnabled(groupId))) continue;
     const group = await getGroup(groupId);
