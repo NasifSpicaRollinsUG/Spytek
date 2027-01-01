@@ -45,23 +45,35 @@ Privacy rules:
 `;
 
 export function buildHumanMirrorExtractionInput({ latestMessage = '', transcript = [], existingProfile = '', relevantHistory = '' } = {}) {
-  const messages = (Array.isArray(transcript) ? transcript : []).slice(-12).map((entry) => ({
+  const messages = (Array.isArray(transcript) ? transcript : []).slice(-8).map((entry) => ({
     role: String(entry?.role || 'unknown').slice(0, 20),
-    text: String(entry?.text || '').slice(0, 1200)
+    text: String(entry?.text || '').slice(0, 500)
   }));
   const payload = {
     task: 'Extract only justified private personalization updates. Do not answer the user.',
-    latestMessage: String(latestMessage || '').slice(0, 1600),
+    latestMessage: String(latestMessage || '').slice(0, 1200),
     recentTranscript: messages,
-    existingProfile: String(existingProfile || '').slice(0, 1800),
-    relevantHistory: String(relevantHistory || '').slice(0, 1800)
+    existingProfile: String(existingProfile || '').slice(0, 1200),
+    relevantHistory: String(relevantHistory || '').slice(0, 1200)
   };
   let serialized = JSON.stringify(payload);
-  if (serialized.length > MAX_TRANSCRIPT_CHARS) {
-    payload.recentTranscript = messages.slice(-6);
+  while (serialized.length > MAX_TRANSCRIPT_CHARS && payload.recentTranscript.length) {
+    payload.recentTranscript.shift();
     serialized = JSON.stringify(payload);
   }
-  return serialized.slice(0, MAX_TRANSCRIPT_CHARS);
+  if (serialized.length > MAX_TRANSCRIPT_CHARS) {
+    payload.relevantHistory = payload.relevantHistory.slice(0, 500);
+    serialized = JSON.stringify(payload);
+  }
+  if (serialized.length > MAX_TRANSCRIPT_CHARS) {
+    payload.existingProfile = payload.existingProfile.slice(0, 500);
+    serialized = JSON.stringify(payload);
+  }
+  if (serialized.length > MAX_TRANSCRIPT_CHARS) {
+    payload.latestMessage = payload.latestMessage.slice(0, 500);
+    serialized = JSON.stringify(payload);
+  }
+  return serialized;
 }
 
 export function parseHumanMirrorUpdate(raw) {
