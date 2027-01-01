@@ -97,12 +97,12 @@ test('personal Status AI decision may include a reply and no author cooldown is 
 });
 
 
-test('personal Status prompt encourages genuine curiosity and a conversation-starting question', () => {
+test('personal Status prompt makes reactions universal and replies selective', () => {
   const prompt = buildStatusPrompt({ kind: 'personal', text: 'I finally started learning guitar!' }, false, 'Author likes music.');
-  assert.match(prompt, /genuinely curious about a new Status/);
-  assert.match(prompt, /one specific, open-ended question/);
-  assert.match(prompt, /manufacture curiosity about unseen media/);
-  assert.match(prompt, /no safe natural opening/);
+  assert.match(prompt, /Reactions are the default/);
+  assert.match(prompt, /Most Statuses should receive a reaction only/);
+  assert.match(prompt, /No reply is better than a forced reply/);
+  assert.match(prompt, /private WhatsApp message to the author/);
 });
 
 test('group Status prompt remains reaction-only', () => {
