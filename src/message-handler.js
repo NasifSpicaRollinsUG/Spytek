@@ -154,7 +154,7 @@ async function getCloudArchiveContext(conversationId, question, senderId = null,
           timeZone, dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23'
         }).format(new Date(record.timestamp)) + ' (' + timeZone + ')';
       } catch {}
-      return '[' + exactTime + '; original ISO: ' + record.timestamp + '] '
+      return '[' + exactTime + '; direction: ' + record.direction + '; original ISO: ' + record.timestamp + '] '
         + (record.senderName || record.senderId || 'Unknown sender') + ': '
         + (record.text || '[' + record.messageType + ']').slice(0, 700);
     });
