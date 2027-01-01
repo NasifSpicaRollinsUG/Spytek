@@ -887,7 +887,7 @@ export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens
     const answer = await requestOpenAICompatible({
       provider: 'Cloudflare',
       apiKey: process.env.CLOUDFLARE_TEXT_API_TOKEN,
-      model: process.env.CLOUDFLARE_TEXT_MODEL || '@cf/meta/llama-3.1-8b-instruct',
+      model: process.env.CLOUDFLARE_TEXT_MODEL || '@cf/google/gemma-4-26b-a4b-it',
       endpoint: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1/chat/completions`,
       payload,
       promptBudget
