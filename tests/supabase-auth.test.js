@@ -78,5 +78,5 @@ test('Supabase auth store retries transient PostgreSQL connection failures', asy
   await state.keys.set({ session: { 'retry-device': { key: Buffer.from([4, 5, 6]) } } });
   const restored = await state.keys.get('session', ['retry-device']);
   assert.deepEqual(restored['retry-device'].key, Buffer.from([4, 5, 6]));
-  assert.equal(attempts, 1);
+  assert.equal(attempts, 2);
 });
