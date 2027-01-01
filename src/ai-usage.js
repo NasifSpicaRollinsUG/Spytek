@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { reserveAIUsageRequest, recordAIUsageOutcome } from './store.js';
 
 const usageContext = new AsyncLocalStorage();
-const DEFAULT_BACKGROUND_DAILY_BUDGET = 20;
+const DEFAULT_BACKGROUND_DAILY_BUDGET = 40;
 
 export function withAIUsageCategory(category, operation) {
   const value = String(category || 'conversation').trim().slice(0, 40) || 'conversation';
