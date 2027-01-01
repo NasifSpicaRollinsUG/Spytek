@@ -32,6 +32,7 @@ import { processDueSuspensions } from './moderation.js';
 import { processGroupIntelligenceSchedules } from './group-intelligence.js';
 import { isWhatsAppStatusMessage, purgeExpiredStatusUpdates, saveStatusUpdate, updateStatusMute } from './status-intelligence.js';
 import { processStatusInteraction } from './status-interactions.js';
+import { withAIUsageCategory } from './ai-usage.js';
 import { createStatusAudienceTracker, resolveCurrentStatusAudience } from './status-audience.js';
 
 const makeWASocket =
@@ -216,7 +217,7 @@ const groupIntelligenceTimer = setInterval(async () => {
   if (!sock || !isConnected || groupIntelligenceRunning || shuttingDown) return;
   groupIntelligenceRunning = true;
   try {
-    const result = await processGroupIntelligenceSchedules(sock);
+    const result = await withAIUsageCategory('background_group_intelligence', () => processGroupIntelligenceSchedules(sock));
     if (result.reports || result.weeklyReports || result.reminders) {
       console.info('Spytek group intelligence: prepared ' + result.reports + ' monthly report(s), sent ' + result.weeklyReports + ' weekly report(s) and ' + result.reminders + ' event reminder(s).');
     }
@@ -236,7 +237,7 @@ const autonomyTimer = setInterval(async () => {
   if (!sock || !isConnected || autonomyRunning || shuttingDown) return;
   autonomyRunning = true;
   try {
-    const result = await processAutonomyCycle(sock, Date.now(), sock.spiTechStatusPublisher || {});
+    const result = await withAIUsageCategory('background_autonomy', () => processAutonomyCycle(sock, Date.now(), sock.spiTechStatusPublisher || {}));
     if (result.groupActions || result.statusPublished) {
       console.info('Spytek autonomy: completed ' + result.groupActions + ' group action(s); status published=' + result.statusPublished + '.');
     }
@@ -267,7 +268,7 @@ const proactiveCheckinTimer = setInterval(async () => {
   if (!sock || !isConnected || proactiveCheckinRunning || shuttingDown) return;
   proactiveCheckinRunning = true;
   try {
-    const sent = await processProactiveCheckins(sock);
+    const sent = await withAIUsageCategory('background_checkins', () => processProactiveCheckins(sock));
     if (sent) console.log(`Spytek sent ${sent} private inactivity check-in(s).`);
   } catch (error) {
     recordRuntimeError('Proactive check-in scheduler', error);
@@ -308,12 +309,12 @@ const mineAppreciationTimer = setInterval(async () => {
       getHistory: async () => latestHistory,
       now: deliveryNow,
       slot,
-      generateMessage: () => generateMineProactiveMessage({
+      generateMessage: () => withAIUsageCategory('background_mine', () => generateMineProactiveMessage({
         conversationId: 'mine:' + current.jid,
         displayName: current.displayName,
         preferences: current.chatPreferences || [],
         emojiPreference: current.emojiPreference || 'off'
-      })
+      }))
     });
     if (result.sent) console.info(`Mine sent a ${slot} caring note.`);
     else if (result.reason !== 'candidate_space_exhausted') console.info('Mine caring note was safely skipped:', result.reason);
