@@ -9,6 +9,7 @@ import {
   canPublishStatusToday,
   recordStatusPostForDay,
   MAX_STATUS_POSTS_PER_DAY,
+  shouldEvaluateGroupAutonomy,
   parseAutonomyDecision
 } from './autonomy-engine.js';
 
@@ -23,6 +24,18 @@ test('Status publishing requires the recorded owner approval and enable flag', (
     statusPublisherApprovalVersion: 1,
     statusAudienceReady: false
   }).statusAutoPublish, true);
+});
+
+test('autonomous group evaluations are cooled down even when the decision is none', () => {
+  const now = Date.parse('2027-01-01T12:00:00.000Z');
+  assert.equal(shouldEvaluateGroupAutonomy(null, now), true);
+  assert.equal(shouldEvaluateGroupAutonomy('2027-01-01T11:00:00.000Z', now), false);
+  assert.equal(shouldEvaluateGroupAutonomy('2026-12-31T11:59:59.000Z', now), true);
+  assert.equal(shouldEvaluateGroupAutonomy('invalid-date', now), true);
+});
+
+test('group evaluation cooldown rejects invalid current timestamps', () => {
+  assert.equal(shouldEvaluateGroupAutonomy(null, Number.NaN), false);
 });
 
 test('daily Status key follows the Kampala calendar rather than UTC', () => {
