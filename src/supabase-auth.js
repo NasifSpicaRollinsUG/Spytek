@@ -43,6 +43,15 @@ function serializeAuthWrite(operation) {
  * IDs mirror Baileys multi-file auth filenames for one-time migration.
  */
 export async function useSupabaseAuthState(pool, folder = './auth_info') {
+  if (pool && typeof pool.on === 'function' && !observedPools.has(pool)) {
+    observedPools.add(pool);
+    // pg emits idle-client errors on the pool. Keep these observable without
+    // allowing an unhandled EventEmitter error to terminate the process.
+    pool.on('error', (error) => {
+      console.warn('WhatsApp auth PostgreSQL idle-client error:', error?.code || 'unknown');
+    });
+  }
+
   const safeId = (file) => file.replace(/\//g, '__').replace(/:/g, '-');
 
   const readData = async (file) => {
@@ -103,7 +112,7 @@ export async function useSupabaseAuthState(pool, folder = './auth_info') {
       const requested = [...new Set(ids)];
       const databaseIds = requested.map((id) => safeId(type + '-' + id + '.json'));
       const result = databaseIds.length
-        ? await pool.query(
+        ? await queryWithRetry(pool,
           'SELECT id, value FROM public.whatsapp_auth WHERE id = ANY($1::text[])',
           [databaseIds]
         )
@@ -148,7 +157,7 @@ export async function clearSupabaseAuthState(pool) {
   // Serialize the destructive reset behind every pending credential write. This
   // prevents an in-flight creds/key update from racing with a session reset.
   return serializeAuthWrite(async () => {
-    const result = await pool.query('DELETE FROM public.whatsapp_auth');
+    const result = await queryWithRetry(pool, 'DELETE FROM public.whatsapp_auth');
     return result.rowCount ?? 0;
   });
 }
