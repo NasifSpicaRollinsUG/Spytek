@@ -301,7 +301,7 @@ export function registerDashboardRoutes(app, getRuntimeState, getGroups, getClou
 
 
   app.get('/api/dashboard/ai-usage', authorize, async (req, res) => {
-    try { return res.json(await getAIUsageSummary({ days: 7 })); }
+    try { return res.json({ rows: await getAIUsageSummary({ days: 7 }), budget: Math.max(1, Math.min(10000, Number(process.env.AI_BACKGROUND_DAILY_REQUEST_BUDGET) || 40)) }); }
     catch (error) {
       console.error('AI usage dashboard status failed:', error.message);
       return res.status(503).json({ error: 'AI usage ledger is temporarily unavailable.' });
