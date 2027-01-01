@@ -73,7 +73,19 @@ export function resolveCurrentStatusAudience(setting, options = {}) {
     return resolved;
   };
 
-  const settingMode = Number(setting?.mode);
+  // Baileys serializes protobuf enum values as their names in
+  // settings.update (for example, "CONTACTS"), not only as numbers.
+  const statusModes = {
+    ALLOW_LIST: 0,
+    DENY_LIST: 1,
+    CONTACTS: 2,
+    CLOSE_FRIENDS: 3,
+    CUSTOM_LIST: 4
+  };
+  const rawMode = setting?.mode;
+  const settingMode = typeof rawMode === 'string' && Object.hasOwn(statusModes, rawMode)
+    ? statusModes[rawMode]
+    : Number(rawMode);
   let audience;
   switch (settingMode) {
     case 0: // ALLOW_LIST: only the explicitly selected recipients
@@ -309,8 +321,15 @@ export function createStatusAudienceTracker({ resolveAudience } = {}) {
           contactCount: eligibleContacts.length,
           mappingCount: mappings.size
         };
-      } catch {
-        return { ready: false, reason: 'status_audience_resolution_failed', audience: [], ownerIncluded: false, revision };
+      } catch (error) {
+        return {
+          ready: false,
+          reason: 'status_audience_resolution_failed',
+          detail: String(error?.message || error).slice(0, 180),
+          audience: [],
+          ownerIncluded: false,
+          revision
+        };
       }
     },
 
