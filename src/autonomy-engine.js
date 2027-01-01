@@ -91,10 +91,10 @@ export function parseAutonomyDecision(value) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const action = String(parsed.action || 'none').toLowerCase();
   if (!['none', 'group_text', 'group_image', 'group_audio', 'status_text', 'status_image'].includes(action)) return null;
-  const text = typeof parsed.text === 'string' ? parsed.text.trim().slice(0, 1200) : '';
+  const text = typeof parsed.text === 'string' ? parsed.text.trim().slice(0, action === 'status_image' ? 160 : 1200) : '';
   const prompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim().slice(0, 800) : '';
   if (action !== 'none' && action.endsWith('_text') && (text.length < 12 || text.length > 1200)) return null;
-  if (action === 'status_image' && (text.length < 12 || text.length > 1200)) return null;
+  if (action === 'status_image' && text.length > 160) return null;
   if (['group_image', 'status_image'].includes(action) && prompt.length < 8) return null;
   if (action === 'group_audio' && (text.length < 12 || text.length > 900)) return null;
   return { action, text, prompt };
@@ -140,7 +140,7 @@ async function generateDecision({ scope, groupName = '', summary = null, now = D
     'For statuses, create an original natural blend of intelligence, creativity, humour and reflection, grounded in Abbie’s verified knowledge and personality. Do not claim to represent the owner personally.',
     'When today has a supplied calendar observance, consider a timely and original Status that respectfully reflects its meaning. Never invent dates, historical facts or personal stories. If a supplied observance is marked tentative, do not publish an announcement for it unless the date is explicitly confirmed by an authoritative current source. An observance marked ownerOnly is the owner’s birthday: a birthday greeting on Status is explicitly welcome, but do not invent the owner’s name, age or personal details. Treat ownerOnly as private planner metadata, not wording to expose. Do not force a post: choose none if the occasion does not warrant one or the content would be repetitive.',
     scope === 'status'
-      ? 'For this Status-only task, choose ONLY status_image or none. Whenever you decide that a Status should be published, it MUST be a photo with a separate concise natural caption in text and a detailed visual prompt in prompt. Never choose status_text. WhatsApp displays the caption separately below the photo. Do not render words, captions, logos, watermarks or typography inside the image. Choose none when there is no worthwhile Status to share; do not force a post.'
+      ? 'For this Status-only task, choose ONLY status_image or none. Whenever you decide to publish, use a photo with an optional separate caption in text and a detailed visual prompt in prompt. Captions must sound like an ordinary WhatsApp user, not an AI, poet, motivational speaker or brand account: usually 2–6 simple words, conversational and specific to the photo or moment. Sometimes leave the caption completely empty so the photo speaks for itself. No inspirational speeches, life lessons, grand metaphors, hashtags, elaborate punctuation, or strings of emojis. Never choose status_text. WhatsApp displays any caption separately below the photo. Do not render words, captions, logos, watermarks or typography inside the image. Choose none when there is no worthwhile Status to share; do not force a post.'
       : 'For other scopes, choose the most useful format. Never force a rotation or choose an image merely for variety. Prefer none when neither format adds value.',
     'A maximum of two Status posts may be published per Kampala calendar day. This is a ceiling, never a posting target. Zero or one post is completely acceptable.',
     'For image actions, provide a visual prompt only for the image itself; keep all wording in the separate text/caption field. Do not include unsupported factual claims, visible lettering, captions, logos or watermarks in generated images.',
@@ -313,7 +313,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
     if (decision.action === 'status_image') {
       try {
         const image = await requestCloudflareImage({ prompt: decision.prompt });
-        statusContent = { image, mimetype: 'image/png', caption: decision.text };
+        statusContent = { image, mimetype: 'image/png', ...(decision.text ? { caption: decision.text } : {}) };
       } catch (error) {
         await recordAudit(auditEntry('status_image', 'image_generation_failed', {
           scope: 'status',
