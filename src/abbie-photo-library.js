@@ -25,6 +25,13 @@ async function database() {
   return pool;
 }
 
+function verifyPhoto(photo) {
+  if (!photo) return null;
+  const actual = createHash('sha256').update(photo.bytes).digest('hex');
+  if (actual !== photo.sha256) throw new Error('Stored Abbie photo checksum mismatch; refusing to send altered image bytes.');
+  return photo;
+}
+
 export async function registerAbbiePhoto({ bytes, mimeType, category = 'gallery' } = {}) {
   const data = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
   if (!data.length || data.length > MAX_PHOTO_BYTES) throw new Error('Photo must be between 1 byte and 6 MB.');
@@ -44,10 +51,10 @@ export async function registerAbbiePhoto({ bytes, mimeType, category = 'gallery'
   return { saved: true, id, category, sha256, byteLength: data.length };
 }
 
-function verifyPhoto(photo) {\n  if (!photo) return null;\n  const actual = createHash('sha256').update(photo.bytes).digest('hex');\n  if (actual !== photo.sha256) throw new Error('Stored Abbie photo checksum mismatch; refusing to send altered image bytes.');\n  return photo;\n}\n\nexport async function getAbbieMasterPhoto() {
+export async function getAbbieMasterPhoto() {
   const db = await database();
   const result = await db.query("SELECT id, mime_type AS \"mimeType\", image_bytes AS bytes, sha256, byte_length AS \"byteLength\" FROM public.spi_tech_abbie_photos WHERE category = 'master' ORDER BY created_at ASC LIMIT 1");
-  return result.rows[0] || null;
+  return verifyPhoto(result.rows[0] || null);
 }
 
 export async function listAbbiePhotos() {
