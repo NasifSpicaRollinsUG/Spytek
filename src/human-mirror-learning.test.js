@@ -51,3 +51,9 @@ test('memory extraction runs for explicit self-facts and answers to Abbie person
   assert.equal(shouldExtractHumanMirrorMemory({ latestMessage: 'What did I tell you my favorite wrestler?' }), false);
   assert.equal(shouldExtractHumanMirrorMemory({ latestMessage: 'Haha, that is funny.' }), false);
 });
+
+test('personal recall questions are not misclassified as new memory facts', () => {
+  assert.equal(shouldExtractHumanMirrorMemory({ latestMessage: 'What is my favorite wrestler?' }), false);
+  assert.equal(shouldExtractHumanMirrorMemory({ latestMessage: "Who's my favourite team?" }), false);
+  assert.equal(shouldExtractHumanMirrorMemory({ latestMessage: 'My favourite wrestler is Seth Rollins.' }), true);
+});
