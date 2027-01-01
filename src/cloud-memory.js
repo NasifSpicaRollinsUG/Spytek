@@ -480,7 +480,7 @@ export async function searchCloudMemoryMessages({
   const objectOrder = order === 'oldest' ? 'min_message_at ASC' : order === 'newest' ? 'max_message_at DESC' : '(search_terms && $2::text[]) DESC, day_key DESC';
   const objectLimit = budget === 'contextual' ? 4 : MAX_SEARCH_OBJECTS;
   const objects = await p.query(
-    "SELECT object_key,storage_provider FROM public.spi_tech_cloud_memory_objects WHERE conversation_hash=$1 AND max_message_at >= $3 AND min_message_at < $4 AND ((cardinality($2::text[]) > 0 AND search_terms && $2::text[]) OR (search_terms='{}'::text[] AND max_message_at >= $5)) ORDER BY " + objectOrder + ' LIMIT $6',
+    "SELECT object_key,storage_provider FROM public.spi_tech_cloud_memory_objects WHERE conversation_hash=$1 AND max_message_at >= $3 AND min_message_at < $4 AND (cardinality($2::text[]) = 0 OR (search_terms && $2::text[]) OR (search_terms='{}'::text[] AND max_message_at >= $5)) ORDER BY " + objectOrder + ' LIMIT $6',
     [conversationHash, createCloudMemoryRecallTerms(terms.join(' ')), start.toISOString(), end.toISOString(), legacyCutoff.toISOString(), objectLimit]
   );
   const matches = [];
