@@ -31,6 +31,14 @@ Use communicationStyle only from concise, detailed, playful, formal, direct,
 reflective, technical, warm. Emotional cues must use the supported schema values.
 Relationship events require type, intensity, evidenceBasis and confidence >=0.8.
 
+Example: if the speaker says "I really enjoy professional wrestling", a valid
+result is:
+{"humanMirrorUpdate":{"observations":[{"category":"interest","value":"enjoys professional wrestling","evidence":"explicit","confidence":0.95}]}}
+
+For a correction, include "evidence":"corrected" and "supersedes" with the
+previous saved value. Use only fields supported by the state schema. Do not
+emit empty placeholder fields merely to fill the schema.
+
 Privacy rules:
 - Never save passwords, secrets, credentials, contact details, health or medical
   information, religion, politics, sexuality, finances, legal status, race,
