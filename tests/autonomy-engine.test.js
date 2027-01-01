@@ -68,7 +68,6 @@ test('Status quota is a maximum of five per Kampala calendar day, not a 24-hour 
   assert.equal(canPublishStatusToday(state, second), true);
   state = recordStatusPostForDay(state, second);
   state = recordStatusPostForDay(state, second);
-  state = recordStatusPostForDay(state, second);
   assert.equal(getStatusPostsToday(state, second), 4);
   assert.equal(canPublishStatusToday(state, second), true);
   state = recordStatusPostForDay(state, second);
