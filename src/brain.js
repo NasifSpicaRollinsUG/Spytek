@@ -22,6 +22,7 @@ import { boundAIRequestPayload, estimateAIRequestCharacters } from './ai-prompt-
 import { parseConversationalLearningRequest, parseLanguageResearchRequest, describeConversationTime, buildConversationalLearningSearchText, retrieveConversationalLessons, formatConversationalLessons, saveConversationalLesson, shouldSelfLearnLateNightGreeting } from './conversational-learning.js';
 import { getFastCloudMemoryContext } from './cloud-memory.js';
 import { appendResponseSignature } from './response-signatures.js';
+import { reserveAIProviderRequest, recordAIProviderOutcome } from './ai-usage.js';
 import { retrieveOwnerTeachingContext } from './owner-teaching.js';
 import { getMineArchiveContext } from './mine-archive-context.js';
 import { buildMineConversationAwareness } from './mine-conversation-intelligence.js';
@@ -535,8 +536,12 @@ async function requestGeminiModel(model, apiKey, payload, attempts = 2, { prompt
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     let retryAfterMs = null;
+    let promptCharacters = estimateAIRequestCharacters(safePayload);
     console.info(`Spi_tech Gemini model attempt: model=${model}, attempt=${attempt}/${attempts}.`);
     try {
+      if (!(await reserveAIProviderRequest('gemini', promptCharacters))) {
+        return { answer: null, retryable: false };
+      }
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -554,13 +559,22 @@ async function requestGeminiModel(model, apiKey, payload, attempts = 2, { prompt
           .join('')
           .trim();
 
-        if (answer) return { answer, retryable: false };
+        if (answer) {
+          await recordAIProviderOutcome('gemini', true, promptCharacters, {
+            promptTokens: data.usageMetadata?.promptTokenCount,
+            completionTokens: data.usageMetadata?.candidatesTokenCount,
+            totalTokens: data.usageMetadata?.totalTokenCount
+          });
+          return { answer, retryable: false };
+        }
 
+        await recordAIProviderOutcome('gemini', false, promptCharacters);
         console.warn(`Spi_tech Gemini model ${model} returned no text.`);
         return { answer: null, retryable: true };
       }
 
       const details = await response.text().catch(() => '');
+      await recordAIProviderOutcome('gemini', false, promptCharacters);
       retryAfterMs = getRetryAfterMs(response.headers, details);
       const dailyQuotaExceeded = response.status === 429 && isDailyRequestQuotaError(details);
       if (dailyQuotaExceeded) {
@@ -582,6 +596,7 @@ async function requestGeminiModel(model, apiKey, payload, attempts = 2, { prompt
 
       if (!retryable) return { answer: null, retryable: false };
     } catch (error) {
+      await recordAIProviderOutcome('gemini', false, promptCharacters);
       console.error(
         `Spi_tech Gemini request failed: model=${model}, attempt=${attempt}.`,
         error.message
@@ -711,7 +726,9 @@ async function requestOpenAICompatible({ provider, apiKey, model, endpoint, payl
   // Retry one transient failure. Honor provider Retry-After/reset hints so a
   // TPM-limited request waits for capacity before falling back to another provider.
   for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let promptCharacters = estimateAIRequestCharacters(safePayload);
     try {
+      if (!(await reserveAIProviderRequest(provider, promptCharacters))) return null;
       console.info(`Spi_tech ${provider}: sending request; model=${model}, messages=${messages.length}, attempt=${attempt}/2.`);
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -728,6 +745,7 @@ async function requestOpenAICompatible({ provider, apiKey, model, endpoint, payl
       });
       if (!response.ok) {
         const details = await response.text().catch(() => '');
+        await recordAIProviderOutcome(provider, false, promptCharacters);
         const retryable = isRetryableProviderStatus(response.status);
         if (retryable && shouldRetrySameProvider(response.status) && attempt < 2) {
           const retryAfterMs = getRetryAfterMs(response.headers, details);
@@ -759,12 +777,19 @@ async function requestOpenAICompatible({ provider, apiKey, model, endpoint, payl
           ? rawAnswer.map((part) => typeof part === 'string' ? part : part?.text || '').join('').trim()
           : '';
       if (!answer) {
+        await recordAIProviderOutcome(provider, false, promptCharacters);
         console.error(`Spi_tech ${provider}: HTTP success but response contained no text.`);
         return null;
       }
+      await recordAIProviderOutcome(provider, true, promptCharacters, {
+        promptTokens: data.usage?.prompt_tokens,
+        completionTokens: data.usage?.completion_tokens,
+        totalTokens: data.usage?.total_tokens
+      });
       console.info(`Spi_tech ${provider}: response received successfully.`);
       return answer;
     } catch (error) {
+      await recordAIProviderOutcome(provider, false, promptCharacters);
       if (attempt < 2) {
         const delayMs = getRetryDelayMs(attempt);
         console.warn(`Spi_tech ${provider} request failed temporarily; retrying once after ${delayMs}ms: ${error.message}`);

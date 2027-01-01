@@ -59,6 +59,8 @@ const humanMirrorScope = `private:human-mirror-concurrency-${suffix}`;
 const humanMirrorScopeHash = hashHumanMirrorScope(humanMirrorScope, process.env.DATABASE_URL);
 const selfModelScope = 'self:mine:integration:' + suffix;
 const selfModelScopeHash = hashHumanMirrorScope(selfModelScope, process.env.DATABASE_URL);
+const usageDayKey = '2099-12-31';
+const usageCategory = 'background_concurrency_' + suffix;
 let archiveId = null;
 let vaultRecordId = null;
 let cloudMemoryId = null;
@@ -80,6 +82,37 @@ try {
     'Concurrent writes from independent store instances must not overwrite one another.'
   );
   console.log(`PostgreSQL cross-instance store check passed: ${expected} updates were preserved.`);
+
+  const budgetLimit = 7;
+  const usageReservations = await Promise.all(Array.from({ length: 24 }, (_, index) => {
+    const store = index % 2 === 0 ? storeA : storeB;
+    return store.reserveAIUsageRequest({
+      dayKey: usageDayKey,
+      category: usageCategory,
+      provider: 'groq',
+      dailyLimit: budgetLimit
+    });
+  }));
+  assert.equal(usageReservations.filter((item) => item.allowed).length, budgetLimit,
+    'A shared background AI budget must be enforced atomically across independent store instances.');
+  const usageStored = await verificationPool.query(
+    'SELECT request_count FROM public.spi_tech_ai_usage_daily WHERE usage_day = $1::date AND category = $2 AND provider = $3',
+    [usageDayKey, 'background_total', 'all']
+  );
+  assert.equal(Number(usageStored.rows[0]?.request_count), budgetLimit);
+  await storeA.recordAIUsageOutcome({
+    dayKey: usageDayKey, category: usageCategory, provider: 'groq',
+    success: true, promptCharacters: 120, promptTokens: 30, completionTokens: 15, totalTokens: 45
+  });
+  const usageOutcome = await verificationPool.query(
+    'SELECT success_count, prompt_tokens, completion_tokens, total_tokens FROM public.spi_tech_ai_usage_daily WHERE usage_day = $1::date AND category = $2 AND provider = $3',
+    [usageDayKey, usageCategory, 'groq']
+  );
+  assert.equal(Number(usageOutcome.rows[0]?.success_count), 1);
+  assert.equal(Number(usageOutcome.rows[0]?.prompt_tokens), 30);
+  assert.equal(Number(usageOutcome.rows[0]?.completion_tokens), 15);
+  assert.equal(Number(usageOutcome.rows[0]?.total_tokens), 45);
+  console.log('PostgreSQL AI usage ledger check passed: cross-instance background reservations enforce the shared daily cap and persist token usage.');
 
   const mirrorUpdates = 24;
   await Promise.all(Array.from({ length: mirrorUpdates }, (_, index) => {
@@ -207,6 +240,7 @@ try {
     await verificationPool.query('DELETE FROM public.spi_tech_mine_personal_archive WHERE source_record_id = $1', [vaultRecordId]).catch(() => {});
   }
   await verificationPool.query('DELETE FROM public.spi_tech_human_mirror_state WHERE scope_hash = ANY($1::text[])', [[humanMirrorScopeHash, selfModelScopeHash]]).catch(() => {});
+  await verificationPool.query('DELETE FROM public.spi_tech_ai_usage_daily WHERE usage_day = $1::date AND category IN ($2, \'background_total\')', [usageDayKey, usageCategory]).catch(() => {});
   await storeA.resetGroupData(groupId);
   await Promise.all([storeA.closeStore(), storeB.closeStore(), closePersonalVaultPool(), closeCloudMemoryPool(), verificationPool.end()]);
 }

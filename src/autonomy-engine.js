@@ -5,12 +5,15 @@ import { requestCloudflareImage } from './image-generation.js';
 import { createVoiceNote } from './voice.js';
 import { getStatusCalendarContext } from './status-calendar.js';
 import { getAbbiePhotoForSelfPost } from './abbie-photo-library.js';
+import { withAIUsageCategory } from './ai-usage.js';
 
 const CYCLE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const STATUS_CYCLE_INTERVAL_MS = 60 * 60 * 1000;
 const STATUS_AUDIENCE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const STATUS_RETRY_INTERVAL_MS = 15 * 60 * 1000;
 const GROUP_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const MAX_GROUP_EVALUATIONS_PER_CYCLE = 3;
+const MAX_GROUP_EVALUATION_ENTRIES = 500;
 export const MAX_STATUS_POSTS_PER_DAY = 5;
 const MAX_AUDIT_ENTRIES = 100;
 const MAX_GROUP_ACTIONS_PER_CYCLE = 1;
@@ -26,6 +29,7 @@ export const DEFAULT_AUTONOMY_SETTINGS = Object.freeze({
   lastStatusCycleAt: null,
   lastStatusAt: null,
   lastGroupActions: {},
+  lastGroupEvaluations: {},
   audit: []
 });
 
@@ -47,6 +51,7 @@ export function normalizeAutonomySettings(value = {}) {
     statusAudienceReady: false,
     statusPostsByDate: source.statusPostsByDate && typeof source.statusPostsByDate === 'object' && !Array.isArray(source.statusPostsByDate) ? source.statusPostsByDate : {},
     lastGroupActions: source.lastGroupActions && typeof source.lastGroupActions === 'object' && !Array.isArray(source.lastGroupActions) ? source.lastGroupActions : {},
+    lastGroupEvaluations: source.lastGroupEvaluations && typeof source.lastGroupEvaluations === 'object' && !Array.isArray(source.lastGroupEvaluations) ? source.lastGroupEvaluations : {},
     audit: Array.isArray(source.audit) ? source.audit.slice(-MAX_AUDIT_ENTRIES) : []
   };
 }
@@ -68,6 +73,16 @@ export function getStatusPostsToday(settings = {}, now = Date.now()) {
 
 export function canPublishStatusToday(settings = {}, now = Date.now()) {
   return getStatusPostsToday(settings, now) < MAX_STATUS_POSTS_PER_DAY;
+}
+
+export function shouldEvaluateGroupAutonomy(lastEvaluatedAt, now = Date.now(), cooldownMs = GROUP_COOLDOWN_MS) {
+  const current = now instanceof Date ? now.getTime() : Number(now);
+  const previous = lastEvaluatedAt instanceof Date
+    ? lastEvaluatedAt.getTime()
+    : (typeof lastEvaluatedAt === 'number' ? lastEvaluatedAt : Date.parse(lastEvaluatedAt || ''));
+  if (!Number.isFinite(current)) return false;
+  if (!Number.isFinite(previous)) return true;
+  return current - previous >= Math.max(0, Number(cooldownMs) || 0);
 }
 
 export function recordStatusPostForDay(settings = {}, now = Date.now()) {
@@ -256,37 +271,66 @@ async function getParticipatingGroups(sock) {
   return groups.filter((group) => typeof group?.id === 'string' && group.id.endsWith('@g.us'));
 }
 
+async function recordGroupEvaluation(groupId, now) {
+  await updateBotSettings((current) => {
+    const autonomy = normalizeAutonomySettings(current.autonomy);
+    const evaluations = {
+      ...autonomy.lastGroupEvaluations,
+      [groupId]: new Date(now).toISOString()
+    };
+    const entries = Object.entries(evaluations);
+    const bounded = Object.fromEntries(entries.slice(-MAX_GROUP_EVALUATION_ENTRIES));
+    return {
+      ...current,
+      autonomy: { ...autonomy, lastGroupEvaluations: bounded }
+    };
+  });
+}
+
 async function runGroupAutonomy(sock, now) {
   const groups = await getParticipatingGroups(sock);
   let actions = 0;
+  let evaluations = 0;
   for (const groupInfo of groups) {
-    if (actions >= MAX_GROUP_ACTIONS_PER_CYCLE) break;
+    if (actions >= MAX_GROUP_ACTIONS_PER_CYCLE || evaluations >= MAX_GROUP_EVALUATIONS_PER_CYCLE) break;
     const groupId = groupInfo.id;
     if (!(await isGroupEnabled(groupId))) continue;
     const group = await getGroup(groupId);
     if (group.conversationSleeping !== false) continue;
 
     const settings = normalizeAutonomySettings((await getBotSettings()).autonomy);
-    const lastAt = new Date(settings.lastGroupActions[groupId] || 0).getTime();
-    if (Number.isFinite(lastAt) && now - lastAt < GROUP_COOLDOWN_MS) continue;
+    const lastActionAt = Date.parse(settings.lastGroupActions[groupId] || '');
+    if (Number.isFinite(lastActionAt) && now - lastActionAt < GROUP_COOLDOWN_MS) continue;
+    if (!shouldEvaluateGroupAutonomy(settings.lastGroupEvaluations[groupId], now)) continue;
 
     let summary;
     try { summary = await getGroupActivityOverview(groupId, 7); }
     catch { continue; }
-    const decision = await generateDecision({
+    const messageCount = Number(summary?.messages) || 0;
+    if (messageCount <= 0) continue;
+
+    const decision = await withAIUsageCategory('background_group_autonomy', () => generateDecision({
       scope: 'group',
       groupName: String(groupInfo.subject || 'WhatsApp group').slice(0, 100),
       summary: {
         periodDays: 7,
-        messages: Number(summary?.messages) || 0,
+        messages: messageCount,
         activeMembers: Number(summary?.activeMembers) || 0,
         currentMembers: Number(summary?.totalMembers) || 0
       }
-    });
-    if (!decision || decision.action === 'none' || !decision.action.startsWith('group_')) continue;
+    }));
+    evaluations += 1;
+    // Cache deliberate no-action decisions. Provider/parse failures are not
+    // cached, and actionable decisions are cached only after successful delivery.
+    if (decision?.action === 'none') {
+      await recordGroupEvaluation(groupId, now);
+      continue;
+    }
+    if (!decision || !decision.action.startsWith('group_')) continue;
 
     const content = await createMedia(decision);
     await sock.sendMessage(groupId, content);
+    await recordGroupEvaluation(groupId, now);
     await recordAudit(auditEntry(decision.action, 'accepted_by_whatsapp', {
       scope: 'group',
       groupName: String(groupInfo.subject || 'WhatsApp group').slice(0, 100)
@@ -339,7 +383,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
 
     // Draft first, then refresh recipients immediately before publication. This
     // prevents time spent waiting for AI from making the audience snapshot stale.
-    const decision = await generateDecision({ scope: 'status', now });
+    const decision = await withAIUsageCategory('background_status', () => generateDecision({ scope: 'status', now }));
     if (!decision || decision.action === 'none') {
       await recordAudit(auditEntry('status_cycle', 'no_post_selected', { scope: 'status' }));
       return false;
