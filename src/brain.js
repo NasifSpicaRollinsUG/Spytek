@@ -1806,7 +1806,7 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     // Personal memory extraction is deliberately independent of reply generation.
     // This prevents a plain-text reply, research marker, or self-learning branch
     // from silently dropping the user's durable personalization update.
-    if (!isMine && humanMirrorScopeKey && shouldExtractHumanMirrorMemory({ latestMessage: text, transcript: turn.transcript })) {
+    if (!isMine && humanMirrorScopeKey && shouldExtractHumanMirrorMemory({ latestMessage: text, transcript: turn.transcript, relevantHistory: fastMemoryContext })) {
       try {
         const extraction = await generateAIText({
           systemPrompt: HUMAN_MIRROR_EXTRACTION_PROMPT,
