@@ -865,15 +865,15 @@ export async function reserveAIUsageRequest({ dayKey, category = 'conversation',
     try {
       await client.query('BEGIN');
       if (isBackground) {
-        const reserved = await client.query(`
+        const globalReservation = await client.query(`
           INSERT INTO public.spi_tech_ai_usage_daily (usage_day, category, provider, request_count)
-          VALUES ($1::date, $2, 'all', 1)
+          VALUES ($1::date, 'background_total', 'all', 1)
           ON CONFLICT (usage_day, category, provider)
           DO UPDATE SET request_count = public.spi_tech_ai_usage_daily.request_count + 1, updated_at = now()
-          WHERE public.spi_tech_ai_usage_daily.request_count < $3
+          WHERE public.spi_tech_ai_usage_daily.request_count < $2
           RETURNING request_count
-        `, [day, safeCategory, limit]);
-        if (!reserved.rowCount) {
+        `, [day, limit]);
+        if (!globalReservation.rowCount) {
           await client.query('ROLLBACK');
           return { allowed: false, reason: 'background_daily_budget_exhausted', used: limit, limit };
         }
