@@ -878,6 +878,22 @@ export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens
     });
     if (answer) return returnMetadata ? { text: answer.slice(0, 12000), engine: 'openrouter' } : answer.slice(0, 12000);
   }
+
+  // Cloudflare Workers AI is an additional final fallback. Keep it after the
+  // existing Groq -> Gemini -> OpenRouter chain and use a dedicated text token
+  // so the existing Cloudflare image-generation credentials remain untouched.
+  if (mode === 'auto' && process.env.CLOUDFLARE_TEXT_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID) {
+    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID.trim();
+    const answer = await requestOpenAICompatible({
+      provider: 'Cloudflare',
+      apiKey: process.env.CLOUDFLARE_TEXT_API_TOKEN,
+      model: process.env.CLOUDFLARE_TEXT_MODEL || '@cf/meta/llama-3.1-8b-instruct',
+      endpoint: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1/chat/completions`,
+      payload,
+      promptBudget
+    });
+    if (answer) return returnMetadata ? { text: answer.slice(0, 12000), engine: 'cloudflare' } : answer.slice(0, 12000);
+  }
   return null;
 }
 
