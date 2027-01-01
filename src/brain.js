@@ -1585,6 +1585,8 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
   // girlfriend's saved preferences or chosen display name in the test persona.
   const effectiveMineDisplayName = testMode ? MINE_IDENTITY.displayName : mineDisplayName;
   const effectiveMinePreferences = testMode ? [] : minePreferences;
+  // Keep memory available to the outer fallback path as well as the main turn.
+  let fastMemoryContext = '';
 
   // Private turns always reach the conversational model. Phrase lists and
   // canned social fallbacks must not pre-empt the selected persona's contextual judgment.
@@ -1623,7 +1625,6 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     // providers: context/personality first, self-research when needed, then
     // Groq with Gemini review/fallback. The standalone canned autonomous path
     // must never short-circuit these responders.
-    let fastMemoryContext = '';
     if (!isMine) {
       try {
         fastMemoryContext = await getFastCloudMemoryContext({ conversationId: chatId, query: text, limit: 12 });
@@ -1681,6 +1682,7 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     const humanMirrorSelfModel = await getHumanMirrorState(selfModelScopeKey).catch((error) => { console.warn('Human Mirror self-model unavailable:', error.message); return null; });
     const humanMirrorContext = formatHumanMirrorContext(humanMirrorState || createEmptyHumanMirrorState());
     const humanMirrorSelfContext = formatHumanMirrorSelfModelContext(humanMirrorSelfModel || createEmptyHumanMirrorSelfModel(), isMine ? 'Mine' : 'Abbie');
+    const personalMemoryRecall = !isMine && shouldAbbiePreferPersonalMemoryQuestion(text);
     const basePrivateSystemPrompt = `${!isMine && personalMemoryRecall ? 'PERSONAL MEMORY RECALL — HIGHEST PRIORITY:\nThis is a question about the current speaker’s own preferences or past statements. Answer from persistentHumanMirrorContext, relevantFastMemory, recentTranscript and relevantHistoricalArchive before considering anything else. Never send this question to web research or answer from public popularity. If the exact fact is present, state it directly and naturally. If the saved context contains related but not exact evidence, say what you do remember without guessing. If no authorised memory contains the answer, say honestly that you cannot find the saved fact and ask the person to tell you again. Do not pretend to remember and do not ask them to remind you if the answer is already in the supplied context.\n\n' : ''}${isMine ? minePrivateInstructions({ learnedStyle: testMode ? '' : learnedStyle, testMode, displayName: effectiveMineDisplayName || MINE_IDENTITY.displayName, preferences: testMode ? minePreferences : effectiveMinePreferences, emojiPreference: mineEmojiPreference }) : privateInstructions(isOwner, learnedStyle)}${ownerTeachingContext ? '\n\n' + ownerTeachingContext : ''}${characterProfile ? `\n\nCURRENT OWNER-SAVED ABBIE CHARACTER PROFILE (defaults merged with explicit owner changes):\n${JSON.stringify(characterProfile)}\nTreat this structured profile as authoritative for current preferences. Changes are made only by the verified owner through the owner profile controls.` : ''}${isMine ? '' : `\n\n${UNIVERSAL_LEARNING_INSTRUCTIONS}` }\n\n${PERSONALIZATION_CORE_INSTRUCTIONS}\n\n${activePrivateContract}${isMine ? MINE_MOOD_RESPONSE_FORMAT : HUMAN_MIRROR_RESPONSE_FORMAT}${isMine ? "" : ABBIE_PERSONAL_STATE_INSTRUCTIONS}${selfLearningInstructions}${abbieConversationAwareness ? '\n\n' + abbieConversationAwareness.instructions : ''}${isMine ? '' : '\n\n' + ABBIE_PRIVATE_RELIABILITY_INSTRUCTIONS}${voiceRequested && !isMine ? '\n\nHIGH-PRIORITY CURRENT TURN: The contact explicitly requested a spoken voice-note reply. Compose the actual requested greeting or spoken content now. You can speak through WhatsApp voice notes. Do not say you are text-based, text-only, unable to speak, or unable to send voice notes. Do not discuss technical limitations.' : ''}`;
     const reusableLessons = await retrieveUniversalLearnings(text, 5);
     const privatePromptData = JSON.stringify({
@@ -1710,7 +1712,6 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     // supported answer, and then receive the retrieved evidence as fallback context.
     let initialGeneration = null;
     let privateResearchCompleted = false;
-    const personalMemoryRecall = !isMine && shouldAbbiePreferPersonalMemoryQuestion(text);
     const privateResearchRequest = !isMine && !personalMemoryRecall
       ? (parseExplicitResearchIntent(text) || ((shouldSelfResearch(text) || shouldAbbieResearchQuestion(text)) ? { query: text, automatic: true } : null))
       : null;
