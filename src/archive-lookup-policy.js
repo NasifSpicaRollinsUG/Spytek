@@ -77,3 +77,29 @@ export function classifyGroupContextRequest(question) {
 export function shouldSearchCloudArchive(question) {
   return Boolean(classifyHistoricalArchiveRequest(question));
 }
+
+
+export function buildHistoricalArchiveFallback(question, archiveContext) {
+  const text = String(question || '');
+  const archive = String(archiveContext || '');
+  const requested = text.match(/\b(?:my\s+)?(?:favorite|favourite)\s+([a-z][a-z ]{1,35}?)(?:[?.!,]|$)/i);
+  if (!requested || !/\b(?:what did i (?:tell|say|mention)|who did i say|what was my)\b/i.test(text) || !archive) return null;
+  const subject = requested[1].trim().replace(/\s+/g, ' ');
+  const lines = archive.split('\n').map((line) => {
+    const match = line.match(/^\[([^\]]+)\]\s+([^:]+):\s*(.+)$/);
+    return match ? { time: match[1], direction: /direction:\s*outgoing/i.test(match[1]) ? 'outgoing' : /direction:\s*incoming/i.test(match[1]) ? 'incoming' : null, speaker: match[2].trim(), text: match[3].trim() } : null;
+  }).filter(Boolean);
+  const assistantLine = (line) => /^(?:spi_tech|abbie)$/i.test(line.speaker);
+  for (let i = 0; i < lines.length; i += 1) {
+    const prompt = lines[i];
+    const promptText = prompt.text.toLowerCase();
+    if (!(prompt.direction === 'outgoing' || assistantLine(prompt)) || !(promptText.includes('favorite ' + subject.toLowerCase()) || promptText.includes('favourite ' + subject.toLowerCase()))) continue;
+    for (let j = i + 1; j < Math.min(lines.length, i + 4); j += 1) {
+      const answer = lines[j];
+      if (answer.direction === 'outgoing' || assistantLine(answer)) continue;
+      if (!answer.text || answer.text.length > 100 || /^\s*(?:i don't know|i (?:don't|do not)(?: really)? have|no (?:favorite|favourite)|none|not sure|idk)\b/i.test(answer.text)) break;
+      return 'You told me ' + answer.text.replace(/[.!?]+$/, '') + ' is your favourite ' + subject + '.';
+    }
+  }
+  return null;
+}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createCloudMemoryRecallTerms, extractCloudMemoryText,
+  createCloudMemoryRecallTerms, decryptCloudMemoryBytes, encryptCloudMemoryBytes, expandCloudMemoryMatches, extractCloudMemoryText, parseCloudMemoryKey,
   createIncomingMessageArchiveRecord, createOutgoingMessageArchiveRecord, resolveCloudMemoryStorageConfig, getCloudMemoryConfigurationStatus, isCloudMemoryQueueAvailable, getCloudMemoryArchiveLimitBytes, TIGRIS_FREE_TIER
 } from './cloud-memory.js';
 
@@ -106,4 +106,29 @@ test('Tigris archive cap and monthly request limits preserve free-tier headroom'
   assert.equal(getCloudMemoryArchiveLimitBytes({ CLOUD_MEMORY_PROVIDER: 'tigris', CLOUD_MEMORY_MAX_ARCHIVE_BYTES: String(4.8 * 1024 ** 3) }), 3.5 * 1024 ** 3);
   assert.equal(getCloudMemoryArchiveLimitBytes({ CLOUD_MEMORY_PROVIDER: 'tigris', CLOUD_MEMORY_MAX_ARCHIVE_BYTES: String(2 * 1024 ** 3) }), 2 * 1024 ** 3);
   assert.equal(getCloudMemoryArchiveLimitBytes({ CLOUD_MEMORY_PROVIDER: 'r2' }), 4500000000);
+});
+
+test('Tigris recall expands a matched assistant question to its adjacent user answer', () => {
+  const records = [
+    { archiveId: '1', scope: 'private', direction: 'outgoing', messageId: '1', timestamp: '2027-01-01T17:28:00.000Z', text: "Who's your favorite wrestler?" },
+    { archiveId: '2', scope: 'private', direction: 'incoming', messageId: '2', timestamp: '2027-01-01T17:29:00.000Z', text: 'Seth Rollins' },
+    { archiveId: '3', scope: 'private', direction: 'outgoing', messageId: '3', timestamp: '2027-01-01T17:30:00.000Z', text: 'He is elite in the ring.' },
+    { archiveId: '4', scope: 'private', direction: 'incoming', messageId: '4', timestamp: '2027-01-01T17:31:00.000Z', text: 'I like his wrestling style.' }
+  ];
+  const candidates = records.map((record) => ({ record, score: /favorite wrestler/i.test(record.text) ? 2 : 0 }));
+  const matches = candidates.filter((item) => item.score > 0);
+  const expanded = expandCloudMemoryMatches({ candidates, matches, limit: 1 });
+  assert.deepEqual(expanded.map((record) => record.text), [
+    "Who's your favorite wrestler?", 'Seth Rollins', 'He is elite in the ring.'
+  ]);
+});
+
+test('legacy STM1 Tigris archive encryption remains readable when the original key is restored', () => {
+  const key = Buffer.alloc(32, 7);
+  const encrypted = encryptCloudMemoryBytes(Buffer.from('legacy conversation'), key);
+  assert.equal(encrypted.subarray(0, 4).toString(), 'STM1');
+  assert.equal(decryptCloudMemoryBytes(encrypted, key).toString(), 'legacy conversation');
+  assert.equal(parseCloudMemoryKey(key.toString('hex')).length, 32);
+  assert.equal(parseCloudMemoryKey(key.toString('base64')).length, 32);
+  assert.throws(() => decryptCloudMemoryBytes(encrypted, null), /original 32-byte CLOUD_MEMORY_ENCRYPTION_KEY/);
 });

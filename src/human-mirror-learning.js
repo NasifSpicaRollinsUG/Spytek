@@ -11,6 +11,7 @@ or
 {"humanMirrorUpdate": { ... }}
 
 Extract only information supported by the supplied current conversation:
+When the latest user message is a short answer to Abbie's previous personal question, use that question to interpret the answer. Example: Abbie asks 'Who is your favourite wrestler?' and the user replies 'Seth Rollins' — save 'favourite wrestler: Seth Rollins' as an explicit interest/preference. Do not infer facts from unrelated short replies.
 - Durable preferences, interests, communication preferences, boundaries,
   corrections and explicit goals.
 - Repeated patterns only when there is enough evidence; otherwise use a
@@ -51,6 +52,24 @@ Privacy rules:
 - If nothing useful qualifies, return {"humanMirrorUpdate": null}.
 - Do not reproduce the transcript in the output.
 `;
+
+export function shouldExtractHumanMirrorMemory({ latestMessage = '', transcript = [], relevantHistory = '' } = {}) {
+  const latest = String(latestMessage || '').trim();
+  if (!latest || latest.length > 1200) return false;
+  // A question asking Abbie to recall something is not a new personal fact.
+  if (/\b(?:what did i tell you|what did i say|do you remember|who did i say|what was my)\b/i.test(latest)) return false;
+  const explicitSelfStatement = /\b(?:i\s+(?:really\s+)?(?:like|love|enjoy|prefer|hate|dislike|want|need|hope|plan|study|work|play|follow)|i(?:'m| am)\s+(?:trying|learning|working|studying)|my\s+(?:favorite|favourite|goal|preference|plan|interest)|actually\s+(?:i|my)|i\s+used\s+to)\b/i;
+  if (explicitSelfStatement.test(latest)) return true;
+  const previousAssistantQuestion = [...(Array.isArray(transcript) ? transcript : [])].reverse()
+    .find((entry) => entry?.role === 'assistant' && /[?]\s*$/.test(String(entry?.text || '').trim()));
+  const archivedQuestion = String(relevantHistory || '').split('\n').reverse()
+    .map((line) => line.match(/\]\s+Spi_tech:\s+(.+\?)\s*$/i)?.[1] || '')
+    .find(Boolean);
+  const question = String(previousAssistantQuestion?.text || archivedQuestion || '');
+  if (!question) return false;
+  const personalQuestion = /\b(?:favorite|favourite|prefer|enjoy|like|interest|hobby|goal|plan|work|study|music|artist|singer|wrestler|team|sport|colour|color|food|place|style)\b/i.test(question);
+  return personalQuestion && latest.split(/\s+/).length <= 10 && !/[?]$/.test(latest);
+}
 
 export function buildHumanMirrorExtractionInput({ latestMessage = '', transcript = [], existingProfile = '', relevantHistory = '' } = {}) {
   const messages = (Array.isArray(transcript) ? transcript : []).slice(-8).map((entry) => ({

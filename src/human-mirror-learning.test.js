@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   HUMAN_MIRROR_EXTRACTION_PROMPT,
   buildHumanMirrorExtractionInput,
-  parseHumanMirrorUpdate
+  parseHumanMirrorUpdate,
+  shouldExtractHumanMirrorMemory
 } from './human-mirror-learning.js';
 
 test('independent memory extraction parses structured updates and null safely', () => {
@@ -41,4 +42,12 @@ test('profile display uses real newlines and includes all useful memory categori
   assert.match(profile, /enjoys wrestling/);
   assert.match(profile, /Reasoning stance/);
   assert.match(profile, /Open thread/);
+});
+
+test('memory extraction runs for explicit self-facts and answers to Abbie personal questions only', () => {
+  assert.equal(shouldExtractHumanMirrorMemory({ latestMessage: 'I really like Juice WRLD.' }), true);
+  assert.equal(shouldExtractHumanMirrorMemory({ latestMessage: 'Seth Rollins', transcript: [{ role: 'assistant', text: "Who's your favorite wrestler?" }] }), true);
+  assert.equal(shouldExtractHumanMirrorMemory({ latestMessage: 'Seth Rollins', relevantHistory: '[1 Jan 2027] Spi_tech: Who is your favourite wrestler?' }), true);
+  assert.equal(shouldExtractHumanMirrorMemory({ latestMessage: 'What did I tell you my favorite wrestler?' }), false);
+  assert.equal(shouldExtractHumanMirrorMemory({ latestMessage: 'Haha, that is funny.' }), false);
 });

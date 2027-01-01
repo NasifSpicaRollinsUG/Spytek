@@ -16,6 +16,7 @@ import { getRetryAfterMs, getRetryDelayMs, isRetryableProviderStatus, shouldRetr
 import { queueEvictedConversationMessages, updateConversationMemory, formatConversationMemoryForPrompt } from './conversation-memory.js';
 import { buildPrivateConversationTurn, parsePrivateConversationDecision, commitPrivateConversationTurn, clearPrivateConversationState } from './conversation-core.js';
 import { parseResearchRequest, parseExplicitResearchIntent, researchQuestion, formatResearchEvidence, saveResearchKnowledge, retrieveUniversalLearnings, saveUniversalLearning } from './research.js';
+import { buildHistoricalArchiveFallback } from './archive-lookup-policy.js';
 import { UNIVERSAL_LEARNING_INSTRUCTIONS, formatUniversalLearningContext, buildUniversalLessonPrompt, parseUniversalLesson, shouldCacheResearchAnswer } from './universal-learning.js';
 import { boundAIRequestPayload, estimateAIRequestCharacters } from './ai-prompt-budget.js';
 import { parseConversationalLearningRequest, parseLanguageResearchRequest, describeConversationTime, buildConversationalLearningSearchText, retrieveConversationalLessons, formatConversationalLessons, saveConversationalLesson, shouldSelfLearnLateNightGreeting } from './conversational-learning.js';
@@ -29,7 +30,7 @@ import { buildAbbieConversationAwareness, parseAbbieFastMemoryMessages } from '.
 import { shouldAbbieResearchQuestion, ABBIE_PRIVATE_RELIABILITY_INSTRUCTIONS } from './abbie-response-guardrails.js';
 import { ABBIE_PERSONAL_STATE_INSTRUCTIONS } from './abbie-personal-state.js';
 import { PERSONALIZATION_CORE_INSTRUCTIONS } from './personalization-engine.js';
-import { HUMAN_MIRROR_EXTRACTION_PROMPT, buildHumanMirrorExtractionInput, parseHumanMirrorUpdate } from './human-mirror-learning.js';
+import { HUMAN_MIRROR_EXTRACTION_PROMPT, buildHumanMirrorExtractionInput, parseHumanMirrorUpdate, shouldExtractHumanMirrorMemory } from './human-mirror-learning.js';
 
 const botName = process.env.BOT_NAME || 'Spi_tech';
 const MINE_MOOD_RESPONSE_FORMAT = `
@@ -1805,7 +1806,7 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     // Personal memory extraction is deliberately independent of reply generation.
     // This prevents a plain-text reply, research marker, or self-learning branch
     // from silently dropping the user's durable personalization update.
-    if (!isMine && humanMirrorScopeKey) {
+    if (!isMine && humanMirrorScopeKey && shouldExtractHumanMirrorMemory({ latestMessage: text, transcript: turn.transcript, relevantHistory: fastMemoryContext })) {
       try {
         const extraction = await generateAIText({
           systemPrompt: HUMAN_MIRROR_EXTRACTION_PROMPT,
@@ -1813,7 +1814,7 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
             latestMessage: text,
             transcript: turn.transcript,
             existingProfile: humanMirrorContext,
-            relevantHistory: fastMemoryContext
+            relevantHistory: [fastMemoryContext, archiveContext].filter(Boolean).join('\n\n')
           }),
           maxOutputTokens: 500,
           temperature: 0.1,
@@ -1857,6 +1858,12 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     console.error('Spi_tech private conversation core error:', error.message);
   }
 
+  const archiveFallback = persona !== 'mine' ? buildHistoricalArchiveFallback(text, [archiveContext, fastMemoryContext].filter(Boolean).join('\n\n')) : null;
+  if (archiveFallback) {
+    rememberBotReply(chatId, archiveFallback);
+    console.info('Spi_tech answered a historical personal-fact question from the durable archive without an AI-provider request.');
+    return archiveFallback;
+  }
   const reply = resolvePrivateReply(null);
   rememberBotReply(chatId, reply);
   return reply;

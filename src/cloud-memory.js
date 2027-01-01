@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { Pool } from 'pg';
 
@@ -14,6 +14,31 @@ const TIGRIS_AUTH_FAILURE_COOLDOWN_MS = 15 * 60 * 1000;
 const TIGRIS_SERVER_FAILURE_COOLDOWN_MS = 2 * 60 * 1000;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const mac = (key, value, encoding) => createHmac('sha256', key).update(value).digest(encoding);
+
+export function parseCloudMemoryKey(value = process.env.CLOUD_MEMORY_ENCRYPTION_KEY) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const key = /^[a-f0-9]{64}$/i.test(raw) ? Buffer.from(raw, 'hex') : Buffer.from(raw, 'base64');
+  return key.length === 32 ? key : null;
+}
+
+export function encryptCloudMemoryBytes(value, key = parseCloudMemoryKey()) {
+  if (!key || key.length !== 32) throw new Error('A 32-byte cloud memory encryption key is required.');
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(Buffer.from(value)), cipher.final()]);
+  return Buffer.concat([Buffer.from('STM1'), iv, cipher.getAuthTag(), encrypted]);
+}
+
+export function decryptCloudMemoryBytes(value, key = parseCloudMemoryKey()) {
+  const input = Buffer.from(value);
+  if (!key || key.length !== 32 || input.length < 32 || input.subarray(0, 4).toString() !== 'STM1') {
+    throw new Error('A legacy encrypted cloud archive requires its original 32-byte CLOUD_MEMORY_ENCRYPTION_KEY.');
+  }
+  const decipher = createDecipheriv('aes-256-gcm', key, input.subarray(4, 16));
+  decipher.setAuthTag(input.subarray(16, 32));
+  return Buffer.concat([decipher.update(input.subarray(32)), decipher.final()]);
+}
 
 export function extractCloudMemoryText(content = {}) {
   return String(content.conversation || content.extendedTextMessage?.text || content.imageMessage?.caption
@@ -121,6 +146,8 @@ async function ensure() {
     await p.query('CREATE INDEX IF NOT EXISTS spi_tech_cloud_memory_pending_order_idx ON public.spi_tech_cloud_memory_pending (status, created_at)');
     await p.query("CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_objects (object_key text PRIMARY KEY, scope text NOT NULL, conversation_hash text NOT NULL, day_key date NOT NULL, message_count integer NOT NULL, min_message_at timestamptz NOT NULL, max_message_at timestamptz NOT NULL, compressed_bytes bigint NOT NULL, storage_provider text NOT NULL DEFAULT 'r2', created_at timestamptz NOT NULL DEFAULT now())");
     await p.query("ALTER TABLE public.spi_tech_cloud_memory_objects ADD COLUMN IF NOT EXISTS storage_provider text NOT NULL DEFAULT 'r2'");
+    await p.query("ALTER TABLE public.spi_tech_cloud_memory_objects ADD COLUMN IF NOT EXISTS search_terms text[] NOT NULL DEFAULT '{}'");
+    await p.query('CREATE INDEX IF NOT EXISTS spi_tech_cloud_memory_objects_search_terms_idx ON public.spi_tech_cloud_memory_objects USING GIN (search_terms)');
     await p.query('CREATE INDEX IF NOT EXISTS spi_tech_cloud_memory_objects_lookup_idx ON public.spi_tech_cloud_memory_objects (conversation_hash, day_key DESC)');
     await p.query("CREATE TABLE IF NOT EXISTS public.spi_tech_cloud_memory_usage (month_key date NOT NULL, operation text NOT NULL CHECK (operation IN ('put','get')), used integer NOT NULL DEFAULT 0, PRIMARY KEY (month_key, operation))");
   })().catch((error) => { ready = null; throw error; });
@@ -271,6 +298,7 @@ export async function queueCloudMemoryMessage(record) {
 const dayKey = (value) => new Date(value).toISOString().slice(0, 10);
 async function uploadBatch(rows, c) {
   const records = rows.map((row) => row.payload).filter(Boolean);
+  const searchTerms = [...new Set(records.flatMap((record) => createCloudMemoryRecallTerms([record.text, record.senderName, record.messageType].join(' '))))].slice(0, 500);
   const compressed = gzipSync(Buffer.from(records.map((item) => JSON.stringify(item)).join('\n') + '\n'));
   const batchId = hash(rows.map((row) => row.id).sort().join('\n')).slice(0, 32);
   const first = rows[0];
@@ -287,7 +315,7 @@ async function uploadBatch(rows, c) {
       throw new Error('Configured cloud archive safety cap reached; uploads are paused to protect the free storage allowance.');
     }
     await objectStorage('PUT', objectKey, compressed, c.provider);
-    await client.query('INSERT INTO public.spi_tech_cloud_memory_objects (object_key,scope,conversation_hash,day_key,message_count,min_message_at,max_message_at,compressed_bytes,storage_provider) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (object_key) DO UPDATE SET message_count=EXCLUDED.message_count,min_message_at=EXCLUDED.min_message_at,max_message_at=EXCLUDED.max_message_at,compressed_bytes=EXCLUDED.compressed_bytes,storage_provider=EXCLUDED.storage_provider', [objectKey.replace(/\\.jsonl\\.gz\\.enc$/, '.jsonl.gz'), first.scope, first.conversation_hash, dayKey(first.message_at), rows.length, min.toISOString(), max.toISOString(), compressed.length, c.provider]);
+    await client.query('INSERT INTO public.spi_tech_cloud_memory_objects (object_key,scope,conversation_hash,day_key,message_count,min_message_at,max_message_at,compressed_bytes,storage_provider,search_terms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (object_key) DO UPDATE SET message_count=EXCLUDED.message_count,min_message_at=EXCLUDED.min_message_at,max_message_at=EXCLUDED.max_message_at,compressed_bytes=EXCLUDED.compressed_bytes,storage_provider=EXCLUDED.storage_provider,search_terms=EXCLUDED.search_terms', [objectKey, first.scope, first.conversation_hash, dayKey(first.message_at), rows.length, min.toISOString(), max.toISOString(), compressed.length, c.provider, searchTerms]);
     await client.query('DELETE FROM public.spi_tech_cloud_memory_pending WHERE id = ANY($1::text[])', [rows.map((row) => row.id)]);
     await client.query('COMMIT');
   } catch (error) {
@@ -418,6 +446,44 @@ export function sortCloudMemoryRecords(matches = [], order = 'relevance') {
   if (order === 'newest') return copy.sort((a, b) => new Date(b.record.timestamp) - new Date(a.record.timestamp));
   return copy.sort((a, b) => b.score - a.score || new Date(b.record.timestamp) - new Date(a.record.timestamp));
 }
+
+export function expandCloudMemoryMatches({ candidates = [], matches = [], limit = 8, neighbours = 2, windowMs = 10 * 60 * 1000 } = {}) {
+  const unique = new Map();
+  for (const item of candidates) {
+    const record = item?.record;
+    if (!record) continue;
+    const key = String(record.archiveId || [record.messageId, record.direction, record.timestamp, record.senderId].join('|'));
+    if (!unique.has(key)) unique.set(key, item);
+  }
+  const orderedCandidates = [...unique.values()].sort((a, b) => new Date(a.record.timestamp) - new Date(b.record.timestamp));
+  const rankedMatches = sortCloudMemoryRecords(matches, 'relevance').slice(0, Math.max(1, Math.min(20, Number(limit) || 8)));
+  const selected = new Map();
+  for (const match of rankedMatches) {
+    const anchor = match.record;
+    const anchorTime = new Date(anchor.timestamp).getTime();
+    const index = orderedCandidates.findIndex((item) =>
+      (item.record.archiveId && item.record.archiveId === anchor.archiveId) ||
+      (item.record.messageId === anchor.messageId && item.record.direction === anchor.direction && item.record.timestamp === anchor.timestamp)
+    );
+    if (index < 0) continue;
+    selected.set(String(anchor.archiveId || [anchor.messageId, anchor.direction, anchor.timestamp].join('|')), match);
+    for (let offset = 1; offset <= Math.max(0, Math.min(3, Number(neighbours) || 0)); offset += 1) {
+      for (const adjacentIndex of [index - offset, index + offset]) {
+        const adjacent = orderedCandidates[adjacentIndex];
+        if (!adjacent) continue;
+        const delta = Math.abs(new Date(adjacent.record.timestamp).getTime() - anchorTime);
+        if (!Number.isFinite(delta) || delta > windowMs) continue;
+        const key = String(adjacent.record.archiveId || [adjacent.record.messageId, adjacent.record.direction, adjacent.record.timestamp].join('|'));
+        selected.set(key, adjacent);
+      }
+    }
+  }
+  return [...selected.values()]
+    .sort((a, b) => new Date(a.record.timestamp) - new Date(b.record.timestamp))
+    .slice(0, Math.max(1, Math.min(40, Number(limit) * 5 || 40)))
+    .map((item) => item.record);
+}
+
 export async function searchCloudMemoryMessages({
   conversationId, query = '', from = null, to = null, limit = 20, order = 'relevance', direction = null, senderId = null, budget = 'standard'
 } = {}) {
@@ -430,53 +496,57 @@ export async function searchCloudMemoryMessages({
   if (senderId !== null && (typeof senderId !== 'string' || !senderId.trim() || senderId.length > 180)) throw new Error('Invalid cloud-memory sender filter.');
   const p = await ensure();
   const conversationHash = hash(conversationId.toLowerCase());
-  // Chronological questions such as "my first message" must search the full
-  // retained archive. Relevance lookups keep the one-year default for cost control.
-  const start = from ? new Date(from) : new Date(order === 'relevance' ? Date.now() - 365 * DAY_MS : 0);
+  const start = from ? new Date(from) : new Date(0);
   const end = to ? new Date(to) : new Date(Date.now() + DAY_MS);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) throw new Error('Invalid archive date range.');
-  const objectOrder = order === 'oldest' ? 'min_message_at ASC' : order === 'newest' ? 'max_message_at DESC' : 'day_key DESC';
-  const objects = await p.query(
-    'SELECT object_key,storage_provider FROM public.spi_tech_cloud_memory_objects WHERE conversation_hash=$1 AND max_message_at >= $2 AND min_message_at < $3 ORDER BY ' + objectOrder + ' LIMIT $4',
-    [conversationHash, start.toISOString(), end.toISOString(), budget === 'contextual' ? 4 : MAX_SEARCH_OBJECTS]
-  );
-  const stopwords = new Set(['what','when','where','who','why','how','did','does','do','is','are','was','were','the','a','an','and','or','to','of','in','on','at','for','with','that','this','we','you','i','they','he','she','it','about','tell','me','please','can','could','would','first','earliest','last','latest','time','message','sent','send']);
+  const stopwords = new Set(['what','when','where','who','why','how','did','does','do','is','are','was','were','the','a','an','and','or','to','of','in','on','at','for','with','that','this','we','you','i','my','me','please','can','could','would','first','earliest','last','latest','time','message','sent','send']);
   const terms = String(query || '').toLowerCase().split(/\s+/).map((word) => word.replace(/[^\p{L}\p{N}]/gu, '')).filter((word) => word.length > 1 && !stopwords.has(word)).slice(0, 12);
+  const legacyCutoff = new Date(Date.now() - 365 * DAY_MS);
+  const objectOrder = order === 'oldest' ? 'min_message_at ASC' : order === 'newest' ? 'max_message_at DESC' : '(search_terms && $2::text[]) DESC, day_key DESC';
+  const objectLimit = budget === 'contextual' ? 4 : MAX_SEARCH_OBJECTS;
+  const objects = await p.query(
+    "SELECT object_key,storage_provider FROM public.spi_tech_cloud_memory_objects WHERE conversation_hash=$1 AND max_message_at >= $3 AND min_message_at < $4 AND (cardinality($2::text[]) = 0 OR (search_terms && $2::text[]) OR (search_terms='{}'::text[] AND max_message_at >= $5)) ORDER BY " + objectOrder + ' LIMIT $6',
+    [conversationHash, createCloudMemoryRecallTerms(terms.join(' ')), start.toISOString(), end.toISOString(), legacyCutoff.toISOString(), objectLimit]
+  );
   const matches = [];
-  // Include records that are queued for upload as well as objects
-  // already in remote storage, so newly received messages remain recallable.
+  const candidates = [];
   const pending = await p.query(
     'SELECT payload FROM public.spi_tech_cloud_memory_pending WHERE payload IS NOT NULL AND conversation_hash=$1 AND message_at >= $2 AND message_at < $3 ORDER BY message_at ' + (order === 'oldest' ? 'ASC' : 'DESC') + ' LIMIT $4',
     [conversationHash, start.toISOString(), end.toISOString(), budget === 'contextual' ? 250 : 5000]
   );
+  const consider = (record) => {
+    if (!record || !['private', 'group'].includes(record.scope)) return;
+    if (String(record.conversationId || '').toLowerCase() !== conversationId.toLowerCase()) return;
+    if (direction && record.direction !== direction) return;
+    if (senderId && record.senderId !== senderId) return;
+    const searchable = [record.text, record.senderName, record.senderId, record.messageType].join(' ').toLowerCase();
+    const score = terms.filter((term) => searchable.includes(term)).length;
+    const item = { record, score };
+    candidates.push(item);
+    if (order !== 'relevance' || !terms.length || score > 0) matches.push(item);
+  };
   for (const row of pending.rows) {
-    try {
-      const record = row.payload;
-      if (direction && record.direction !== direction) continue;
-      if (senderId && record.senderId !== senderId) continue;
-      const searchable = [record.text, record.senderName, record.senderId, record.messageType].join(' ').toLowerCase();
-      const score = terms.filter((term) => searchable.includes(term)).length;
-      if (order !== 'relevance' || !terms.length || score > 0) matches.push({ record, score });
-    } catch (error) {
-      console.warn('A pending cloud-memory record is unreadable during recall:', error.message);
-    }
+    try { consider(row.payload); }
+    catch (error) { console.warn('A pending cloud-memory record is unreadable during recall:', error.message); }
   }
   for (const item of objects.rows) {
     const downloaded = await objectStorage('GET', item.object_key, null, item.storage_provider || 'r2');
-    const compressed = downloaded.subarray(0, 4).toString() === 'STM1' ? null : downloaded;
-    if (!compressed) { console.warn('A legacy encrypted cloud archive object is preserved but cannot be read by this version:', item.object_key); continue; }
+    let compressed = downloaded;
+    if (downloaded.subarray(0, 4).toString() === 'STM1') {
+      try {
+        compressed = decryptCloudMemoryBytes(downloaded);
+      } catch (error) {
+        console.warn('A legacy encrypted cloud archive object is preserved but cannot be read; restore its original encryption key to enable recall:', error.message);
+        continue;
+      }
+    }
     for (const line of gunzipSync(compressed).toString('utf8').split('\n')) {
       if (!line) continue;
-      const record = JSON.parse(line);
-      if (direction && record.direction !== direction) continue;
-      if (senderId && record.senderId !== senderId) continue;
-      const searchable = [record.text, record.senderName, record.senderId, record.messageType].join(' ').toLowerCase();
-      const score = terms.filter((term) => searchable.includes(term)).length;
-      if (order === 'relevance' && terms.length && score === 0) continue;
-      const at = new Date(record.timestamp).getTime();
-      if (at >= start.getTime() && at < end.getTime()) matches.push({ record, score });
+      try { consider(JSON.parse(line)); }
+      catch (error) { console.warn('A cloud archive record could not be parsed:', error.message); }
     }
   }
+  if (order === 'relevance' && terms.length) return expandCloudMemoryMatches({ candidates, matches, limit });
   const ordered = sortCloudMemoryRecords(matches, order);
   const selected = ordered.slice(0, Math.max(1, Math.min(100, Number(limit) || 20)));
   return (order === 'relevance' ? selected.reverse() : selected).map((item) => item.record);
