@@ -443,7 +443,7 @@ export function formatHumanMirrorUserProfile(value) {
     lines.push('No durable preferences, goals, or current context have been saved yet.');
   }
   lines.push('', 'You can correct me naturally at any time. Use !personalization clear to remove this conversation profile.');
-  return lines.join('\\n').slice(0, 3000);
+  return lines.join('\n').slice(0, 3000);
 }
 
 export function formatHumanMirrorSelfModelContext(value, personaLabel = 'Abbie') {
