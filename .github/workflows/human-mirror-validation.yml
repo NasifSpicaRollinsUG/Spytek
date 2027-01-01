@@ -39,6 +39,7 @@ jobs:
           node --check src/brain.js
           node --check src/cloud-memory.js
           node --check src/human-mirror-state.js
+          node --check src/human-mirror-learning.js
       - name: Run focused Human Mirror tests
         run: |
-          node --test src/human-mirror-state.test.js src/human-mirror.test.js tests/abbie-conversation-awareness.test.js
+          node --test src/human-mirror-state.test.js src/human-mirror-learning.test.js src/human-mirror.test.js tests/abbie-conversation-awareness.test.js
