@@ -126,12 +126,12 @@ test('plain-text Status decisions are rejected by the autonomy parser', () => {
 
 test('Status publisher content requires real image bytes and a supported image MIME type', () => {
   assert.throws(() => buildStatusImageContent({ text: 'text-only status' }), /image is missing or empty/);
-  assert.throws(() => buildStatusImageContent({ image: Buffer.from('fake image') }), /unsupported or missing MIME type/);
+  assert.throws(() => buildStatusImageContent({ image: Buffer.from('not an image'), mimetype: 'image/png' }), /bytes do not match/);
   assert.throws(() => buildStatusImageContent({ image: Buffer.alloc(0), mimetype: 'image/png' }), /image is missing or empty/);
 });
 
 test('Status image caption stays separate from the actual image payload', () => {
-  const image = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const content = buildStatusImageContent({
     image,
     mimetype: 'image/png',
@@ -145,7 +145,7 @@ test('Status image caption stays separate from the actual image payload', () => 
 
 test('photo-only Status can be published without a caption', () => {
   const content = buildStatusImageContent({
-    image: Buffer.from([0xff, 0xd8, 0xff]),
+    image: Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
     mimetype: 'image/jpeg',
     caption: ''
   });
