@@ -733,6 +733,16 @@ async function startWhatsApp() {
               contactCount: ready.contactCount,
               mappingCount: ready.mappingCount
             }))
+            .then(() => {
+              const resolution = statusAudienceTracker.resolve(getStatusOwnerJids(currentSock));
+              console.info('Startup WhatsApp Status audience readiness:', {
+                ready: resolution.ready,
+                reason: resolution.reason,
+                detail: resolution.detail,
+                audienceSize: Array.isArray(resolution.audience) ? resolution.audience.length : 0,
+                ownerIncluded: resolution.ownerIncluded
+              });
+            })
             .catch((error) => console.warn('Startup WhatsApp Status audience sync failed; publishing remains blocked:', error.message));
         }, 30_000);
         startupAudienceRefresh.unref?.();
