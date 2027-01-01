@@ -1554,6 +1554,8 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
   // Private turns always reach the conversational model. Phrase lists and
   // canned social fallbacks must not pre-empt the selected persona's contextual judgment.
   addMessage(chatId, 'user', text);
+  // Keep fallback memory available to the recovery path after the main try/catch.
+  let fastMemoryContext = '';
   try {
     const turn = buildPrivateConversationTurn({
       chatId,
@@ -1588,7 +1590,6 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     // providers: context/personality first, self-research when needed, then
     // Groq with Gemini review/fallback. The standalone canned autonomous path
     // must never short-circuit these responders.
-    let fastMemoryContext = '';
     if (!isMine) {
       try {
         fastMemoryContext = await getFastCloudMemoryContext({ conversationId: chatId, query: text, limit: 12 });
