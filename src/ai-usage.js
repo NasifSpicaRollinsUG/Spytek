@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { reserveAIUsageRequest, recordAIUsageOutcome } from './store.js';
 
 const usageContext = new AsyncLocalStorage();
-const DEFAULT_BACKGROUND_DAILY_BUDGET = 40;
+const DEFAULT_BACKGROUND_DAILY_BUDGET = 20;
 
 export function withAIUsageCategory(category, operation) {
   const value = String(category || 'conversation').trim().slice(0, 40) || 'conversation';
@@ -40,12 +40,13 @@ export async function reserveAIProviderRequest(provider, promptCharacters = 0) {
   }
 }
 
-export async function recordAIProviderOutcome(provider, success, promptCharacters = 0) {
+export async function recordAIProviderOutcome(provider, success, promptCharacters = 0, usage = {}) {
   const category = getCurrentAIUsageCategory();
   const dayKey = new Date().toISOString().slice(0, 10);
   try {
     await recordAIUsageOutcome({
-      dayKey, category, provider, success: success === true, promptCharacters
+      dayKey, category, provider, success: success === true, promptCharacters,
+      promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, totalTokens: usage.totalTokens
     });
   } catch (error) {
     console.warn('Spi_tech AI usage outcome could not be persisted:', error.message);
