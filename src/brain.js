@@ -29,6 +29,7 @@ import { buildAbbieConversationAwareness, parseAbbieFastMemoryMessages } from '.
 import { shouldAbbieResearchQuestion, ABBIE_PRIVATE_RELIABILITY_INSTRUCTIONS } from './abbie-response-guardrails.js';
 import { ABBIE_PERSONAL_STATE_INSTRUCTIONS } from './abbie-personal-state.js';
 import { PERSONALIZATION_CORE_INSTRUCTIONS } from './personalization-engine.js';
+import { HUMAN_MIRROR_EXTRACTION_PROMPT, buildHumanMirrorExtractionInput, parseHumanMirrorUpdate } from './human-mirror-learning.js';
 
 const botName = process.env.BOT_NAME || 'Spi_tech';
 const MINE_MOOD_RESPONSE_FORMAT = `
@@ -1799,6 +1800,30 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
           if (lesson) await saveUniversalLearning(lesson)
             .catch((error) => console.warn('Spi_tech durable learning save failed:', error.message));
         }
+      }
+    }
+    // Personal memory extraction is deliberately independent of reply generation.
+    // This prevents a plain-text reply, research marker, or self-learning branch
+    // from silently dropping the user's durable personalization update.
+    if (!isMine && humanMirrorScopeKey) {
+      try {
+        const extraction = await generateAIText({
+          systemPrompt: HUMAN_MIRROR_EXTRACTION_PROMPT,
+          userPrompt: buildHumanMirrorExtractionInput({
+            latestMessage: text,
+            transcript: turn.transcript,
+            existingProfile: humanMirrorContext
+          }),
+          maxOutputTokens: 500,
+          temperature: 0.1,
+          jsonMode: true,
+          promptBudget: 'conversation',
+          returnMetadata: true
+        });
+        const extractedUpdate = parseHumanMirrorUpdate(extraction?.text);
+        if (extractedUpdate) humanMirrorEnvelope = { ...humanMirrorEnvelope, update: extractedUpdate };
+      } catch (error) {
+        console.warn('Human Mirror independent extraction failed; preserving any inline update:', error.message);
       }
     }
     const finalHumanMirrorEnvelope = parseHumanMirrorResponse(rawDecision);
