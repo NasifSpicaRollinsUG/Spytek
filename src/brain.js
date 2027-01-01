@@ -813,8 +813,18 @@ async function requestOpenAICompatible({ provider, apiKey, model, endpoint, payl
 }
 
 export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens = 1000, temperature = 0.3, jsonMode = false, promptBudget = 'standard', returnMetadata = false }) {
-  // Groq primary; Gemini automatic fallback. Ignore legacy persisted provider overrides.
-  const mode = getAIProviderMode();
+  // Only the new Cloudflare test selection is restored from persisted settings;
+  // older provider overrides remain ignored so normal production routing stays automatic.
+  let savedMode = 'auto';
+  if (selectedAIProviderMode === 'auto') {
+    try {
+      const settings = await getBotSettings();
+      if (settings?.aiMode === 'cloudflare') savedMode = 'cloudflare';
+    } catch (error) {
+      console.warn('Spi_tech AI mode lookup failed; using automatic provider routing:', error.message);
+    }
+  }
+  const mode = selectedAIProviderMode === 'auto' ? savedMode : getAIProviderMode();
   const payload = {
     systemInstruction: { parts: [{ text: String(systemPrompt || '').slice(0, 10000) }] },
     contents: [{ role: 'user', parts: [{ text: String(userPrompt || '').slice(0, 60000) }] }],
