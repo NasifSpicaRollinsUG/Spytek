@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { Pool } from 'pg';
 
@@ -14,6 +14,31 @@ const TIGRIS_AUTH_FAILURE_COOLDOWN_MS = 15 * 60 * 1000;
 const TIGRIS_SERVER_FAILURE_COOLDOWN_MS = 2 * 60 * 1000;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const mac = (key, value, encoding) => createHmac('sha256', key).update(value).digest(encoding);
+
+export function parseCloudMemoryKey(value = process.env.CLOUD_MEMORY_ENCRYPTION_KEY) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const key = /^[a-f0-9]{64}$/i.test(raw) ? Buffer.from(raw, 'hex') : Buffer.from(raw, 'base64');
+  return key.length === 32 ? key : null;
+}
+
+export function encryptCloudMemoryBytes(value, key = parseCloudMemoryKey()) {
+  if (!key || key.length !== 32) throw new Error('A 32-byte cloud memory encryption key is required.');
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(Buffer.from(value)), cipher.final()]);
+  return Buffer.concat([Buffer.from('STM1'), iv, cipher.getAuthTag(), encrypted]);
+}
+
+export function decryptCloudMemoryBytes(value, key = parseCloudMemoryKey()) {
+  const input = Buffer.from(value);
+  if (!key || key.length !== 32 || input.length < 32 || input.subarray(0, 4).toString() !== 'STM1') {
+    throw new Error('A legacy encrypted cloud archive requires its original 32-byte CLOUD_MEMORY_ENCRYPTION_KEY.');
+  }
+  const decipher = createDecipheriv('aes-256-gcm', key, input.subarray(4, 16));
+  decipher.setAuthTag(input.subarray(16, 32));
+  return Buffer.concat([decipher.update(input.subarray(32)), decipher.final()]);
+}
 
 export function extractCloudMemoryText(content = {}) {
   return String(content.conversation || content.extendedTextMessage?.text || content.imageMessage?.caption
@@ -506,10 +531,14 @@ export async function searchCloudMemoryMessages({
   }
   for (const item of objects.rows) {
     const downloaded = await objectStorage('GET', item.object_key, null, item.storage_provider || 'r2');
-    const compressed = downloaded.subarray(0, 4).toString() === 'STM1' ? null : downloaded;
-    if (!compressed) {
-      console.warn('A legacy encrypted cloud archive object is preserved but cannot be read by this version:', item.object_key);
-      continue;
+    let compressed = downloaded;
+    if (downloaded.subarray(0, 4).toString() === 'STM1') {
+      try {
+        compressed = decryptCloudMemoryBytes(downloaded);
+      } catch (error) {
+        console.warn('A legacy encrypted cloud archive object is preserved but cannot be read; restore its original encryption key to enable recall:', error.message);
+        continue;
+      }
     }
     for (const line of gunzipSync(compressed).toString('utf8').split('\n')) {
       if (!line) continue;
