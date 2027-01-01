@@ -475,7 +475,7 @@ export async function searchCloudMemoryMessages({
   const end = to ? new Date(to) : new Date(Date.now() + DAY_MS);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) throw new Error('Invalid archive date range.');
   const stopwords = new Set(['what','when','where','who','why','how','did','does','do','is','are','was','were','the','a','an','and','or','to','of','in','on','at','for','with','that','this','we','you','i','my','me','please','can','could','would','first','earliest','last','latest','time','message','sent','send']);
-  const terms = String(query || '').toLowerCase().split(/\\s+/).map((word) => word.replace(/[^\\p{L}\\p{N}]/gu, '')).filter((word) => word.length > 1 && !stopwords.has(word)).slice(0, 12);
+  const terms = String(query || '').toLowerCase().split(/\s+/).map((word) => word.replace(/[^\p{L}\p{N}]/gu, '')).filter((word) => word.length > 1 && !stopwords.has(word)).slice(0, 12);
   const legacyCutoff = new Date(Date.now() - 365 * DAY_MS);
   const objectOrder = order === 'oldest' ? 'min_message_at ASC' : order === 'newest' ? 'max_message_at DESC' : '(search_terms && $2::text[]) DESC, day_key DESC';
   const objectLimit = budget === 'contextual' ? 4 : MAX_SEARCH_OBJECTS;
@@ -511,7 +511,7 @@ export async function searchCloudMemoryMessages({
       console.warn('A legacy encrypted cloud archive object is preserved but cannot be read by this version:', item.object_key);
       continue;
     }
-    for (const line of gunzipSync(compressed).toString('utf8').split('\\n')) {
+    for (const line of gunzipSync(compressed).toString('utf8').split('\n')) {
       if (!line) continue;
       try { consider(JSON.parse(line)); }
       catch (error) { console.warn('A cloud archive record could not be parsed:', error.message); }
