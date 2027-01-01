@@ -313,13 +313,19 @@ export function createStatusAudienceTracker({ resolveAudience } = {}) {
           };
         }
 
-        const ownerMentionJid = audience.find((jid) => ownerCandidates.has(jid)) || null;
+        // The account owner is intentionally excluded from the saved-contact
+        // audience above. Resolve the creator identity independently so that
+        // the publisher can send a private Status-mention notice to its own
+        // account without changing the privacy-selected contact audience.
+        const ownerMentionJid = [...ownerCandidates].find(isLidJid)
+          || [...ownerCandidates].find(isPnJid)
+          || null;
 
         return {
           ready: true,
           reason: null,
           audience,
-          ownerIncluded: Boolean(ownerMentionJid),
+          ownerIncluded: audience.some((jid) => ownerCandidates.has(jid)),
           ownerMentionJid,
           revision,
           privacyUpdatedAt,

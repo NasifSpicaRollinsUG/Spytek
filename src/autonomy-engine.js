@@ -84,6 +84,19 @@ export function recordStatusPostForDay(settings = {}, now = Date.now()) {
   return { ...normalized, statusPostsByDate, lastStatusAt: new Date(now instanceof Date ? now.getTime() : Number(now)).toISOString() };
 }
 
+export function buildStatusSendOptions(resolution = {}) {
+  const audience = Array.isArray(resolution.audience) ? resolution.audience : [];
+  const ownerMentionJid = typeof resolution.ownerMentionJid === 'string' ? resolution.ownerMentionJid : null;
+  const statusJidList = [...new Set([
+    ...audience,
+    ...(ownerMentionJid ? [ownerMentionJid] : [])
+  ])];
+  return {
+    statusJidList,
+    ...(ownerMentionJid ? { statusMentions: [ownerMentionJid] } : {})
+  };
+}
+
 export function parseAutonomyDecision(value) {
   const raw = String(value || '').trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, '');
   let parsed;
@@ -393,8 +406,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
     });
     if (!reserved) return false;
 
-    const sendOptions = { statusJidList: resolution.audience };
-    if (resolution.ownerMentionJid) sendOptions.statusMentions = [resolution.ownerMentionJid];
+    const sendOptions = buildStatusSendOptions(resolution);
 
     // Image generation can take time; re-check audience revision before sending.
     if (typeof tracker.isRevisionCurrent === 'function' && !tracker.isRevisionCurrent(resolution.revision)) {

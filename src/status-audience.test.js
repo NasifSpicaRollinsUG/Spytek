@@ -43,19 +43,24 @@ test('uses updated privacy settings and resolves only the requested audience', (
   assert.deepEqual(result.audience, [first, second]);
 });
 
-test('owner identity mappings do not re-add the owner to the saved-contact audience', () => {
+test('owner is privately mentionable without being re-added to the privacy-selected contact audience', () => {
+  const friendLid = 'friend-account@lid';
+  const ownerLid = 'owner-account@lid';
   const tracker = createStatusAudienceTracker({
-    resolveAudience: (_privacy, context) => context.contacts.filter((jid) => jid === lid)
+    resolveAudience: (_privacy, context) => context.contacts
   });
   tracker.recordPrivacy({ mode: 'all' });
   tracker.beginFullContactSync();
-  tracker.recordContacts([{ id: lid }]);
-  tracker.recordMapping({ lid, pn: first });
+  tracker.recordContacts([{ id: lid }, { id: friendLid }]);
+  tracker.recordMapping({ lid: ownerLid, pn: first });
+  tracker.recordMapping({ lid: friendLid, pn: second });
   tracker.completeFullContactSync();
 
   const result = tracker.resolve([first]);
-  assert.equal(result.ready, false);
+  assert.equal(result.ready, true);
+  assert.deepEqual(result.audience, [friendLid]);
   assert.equal(result.ownerIncluded, false);
+  assert.equal(result.ownerMentionJid, ownerLid);
 });
 
 test('a deleted saved contact invalidates the snapshot until the next full sync', () => {
@@ -106,6 +111,7 @@ test('uses Baileys real resolver for My contacts and My contacts except', () => 
   assert.equal(contactsResult.ready, true);
   assert.deepEqual(new Set(contactsResult.audience), new Set([contactLid, excludedLid]));
   assert.equal(contactsResult.audience.includes(ownerLid), false);
+  assert.equal(contactsResult.ownerMentionJid, ownerLid);
 
   tracker.recordPrivacy({ mode: 1, userJid: [excludedPn], customLists: [] }); // DENY_LIST
   const exceptResult = tracker.resolve([ownerPn, ownerLid]);

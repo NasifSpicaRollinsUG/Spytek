@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   normalizeAutonomySettings,
+  buildStatusSendOptions,
   getKampalaDateKey,
   getStatusPostsToday,
   canPublishStatusToday,
@@ -98,4 +99,19 @@ test('Status image captions may be omitted or kept short and conversational', ()
   assert.equal(parseAutonomyDecision(JSON.stringify({
     action: 'status_image', text: 'x'.repeat(161), prompt: 'A candid garden portrait in warm light'
   })).text.length, 160);
+});
+
+test('every published Status privately mentions the creator and includes the mention target in the send list', () => {
+  const options = buildStatusSendOptions({
+    audience: ['friend@lid'],
+    ownerMentionJid: 'owner@lid'
+  });
+  assert.deepEqual(options.statusJidList, ['friend@lid', 'owner@lid']);
+  assert.deepEqual(options.statusMentions, ['owner@lid']);
+});
+
+test('Status audience remains unchanged when no creator identity is available', () => {
+  assert.deepEqual(buildStatusSendOptions({ audience: ['friend@lid'] }), {
+    statusJidList: ['friend@lid']
+  });
 });
