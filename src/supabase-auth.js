@@ -3,6 +3,34 @@ import path from 'node:path';
 import { BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
 
 let authWriteQueue = Promise.resolve();
+const observedPools = new WeakSet();
+
+const RETRYABLE_DATABASE_ERRORS = new Set([
+  '08000', '08003', '08006', '08001', '08004',
+  '57P01', '57P02', '57P03',
+  'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE'
+]);
+
+function isRetryableDatabaseError(error) {
+  return RETRYABLE_DATABASE_ERRORS.has(String(error?.code || '').toUpperCase())
+    || /connection terminated unexpectedly|timeout expired|connection timed out/i.test(String(error?.message || ''));
+}
+
+async function queryWithRetry(pool, sql, parameters = [], { attempts = 3, baseDelayMs = 200 } = {}) {
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await pool.query(sql, parameters);
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableDatabaseError(error) || attempt === attempts - 1) throw error;
+      const delayMs = baseDelayMs * (2 ** attempt);
+      console.warn(`WhatsApp auth database transient failure; retrying query (${attempt + 1}/${attempts - 1}) after ${delayMs}ms.`, error.code || 'unknown');
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  throw lastError;
+}
 function serializeAuthWrite(operation) {
   const result = authWriteQueue.then(operation);
   authWriteQueue = result.catch(() => {});
@@ -21,7 +49,7 @@ export async function useSupabaseAuthState(pool, folder = './auth_info') {
     // Signal key reads must not overtake writes already queued by Baileys.
     // This gives the custom store read-after-write consistency across concurrent events.
     await authWriteQueue;
-    const result = await pool.query('SELECT value FROM public.whatsapp_auth WHERE id = $1', [safeId(file)]);
+    const result = await queryWithRetry(pool, 'SELECT value FROM public.whatsapp_auth WHERE id = $1', [safeId(file)]);
     if (!result.rows.length) return null;
     return JSON.parse(JSON.stringify(result.rows[0].value), BufferJSON.reviver);
   };
@@ -29,18 +57,18 @@ export async function useSupabaseAuthState(pool, folder = './auth_info') {
   const writeData = (file, value) => serializeAuthWrite(async () => {
     const id = safeId(file);
     if (value == null) {
-      await pool.query('DELETE FROM public.whatsapp_auth WHERE id = $1', [id]);
+      await queryWithRetry(pool, 'DELETE FROM public.whatsapp_auth WHERE id = $1', [id]);
       return;
     }
     const serialized = JSON.stringify(value, BufferJSON.replacer);
-    await pool.query(
+    await queryWithRetry(pool,
       'INSERT INTO public.whatsapp_auth (id, value, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()',
       [id, serialized]
     );
   });
 
   // Fail startup if the expected table or database permissions are unavailable.
-  await pool.query('SELECT id FROM public.whatsapp_auth LIMIT 1');
+  await queryWithRetry(pool, 'SELECT id FROM public.whatsapp_auth LIMIT 1');
   let creds = await readData('creds.json');
 
   // On first DB-backed startup, preserve any existing local Render auth files.
