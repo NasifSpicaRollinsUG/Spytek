@@ -59,6 +59,17 @@ async function getPersistentStore() {
   if (!storeTableReady) {
     storeTableReady = (async () => {
       await storePool.query('CREATE TABLE IF NOT EXISTS public.spi_tech_store (id text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
+      await storePool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_ai_usage_daily (
+        usage_day date NOT NULL,
+        category text NOT NULL,
+        provider text NOT NULL,
+        request_count integer NOT NULL DEFAULT 0,
+        success_count integer NOT NULL DEFAULT 0,
+        failure_count integer NOT NULL DEFAULT 0,
+        prompt_characters bigint NOT NULL DEFAULT 0,
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (usage_day, category, provider)
+      )`);
       await storePool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_mine_archive (
         id text PRIMARY KEY,
         conversation_id text NOT NULL,
@@ -840,6 +851,118 @@ export async function getMineArchiveMedia(id) {
 export async function getBotSettings() {
   const db = await readStore();
   return db.botSettings || emptyStore().botSettings;
+}
+
+export async function reserveAIUsageRequest({ dayKey, category = 'conversation', provider, dailyLimit = 40 } = {}) {
+  const day = String(dayKey || new Date().toISOString().slice(0, 10));
+  const safeCategory = String(category || 'conversation').slice(0, 40);
+  const safeProvider = String(provider || 'unknown').toLowerCase().slice(0, 40);
+  const isBackground = safeCategory.startsWith('background');
+  const limit = Math.max(1, Math.min(10000, Math.floor(Number(dailyLimit) || 40)));
+  const pool = await getPersistentStore();
+  if (pool) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (isBackground) {
+        const reserved = await client.query(`
+          INSERT INTO public.spi_tech_ai_usage_daily (usage_day, category, provider, request_count)
+          VALUES ($1::date, $2, 'all', 1)
+          ON CONFLICT (usage_day, category, provider)
+          DO UPDATE SET request_count = public.spi_tech_ai_usage_daily.request_count + 1, updated_at = now()
+          WHERE public.spi_tech_ai_usage_daily.request_count < $3
+          RETURNING request_count
+        `, [day, safeCategory, limit]);
+        if (!reserved.rowCount) {
+          await client.query('ROLLBACK');
+          return { allowed: false, reason: 'background_daily_budget_exhausted', used: limit, limit };
+        }
+      }
+      await client.query(`
+        INSERT INTO public.spi_tech_ai_usage_daily (usage_day, category, provider, request_count)
+        VALUES ($1::date, $2, $3, 1)
+        ON CONFLICT (usage_day, category, provider)
+        DO UPDATE SET request_count = public.spi_tech_ai_usage_daily.request_count + 1, updated_at = now()
+      `, [day, safeCategory, safeProvider]);
+      await client.query('COMMIT');
+      return { allowed: true };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  let allowed = true;
+  await updateBotSettings((current) => {
+    const usage = current.aiUsageLedger && typeof current.aiUsageLedger === 'object' ? current.aiUsageLedger : {};
+    const key = day + ':' + safeCategory + ':all';
+    const used = Math.max(0, Number(usage[key]?.requests) || 0);
+    if (isBackground && used >= limit) { allowed = false; return current; }
+    const providerKey = day + ':' + safeCategory + ':' + safeProvider;
+    const next = { ...usage };
+    next[providerKey] = { requests: Math.max(0, Number(next[providerKey]?.requests) || 0) + 1,
+      success: Math.max(0, Number(next[providerKey]?.success) || 0),
+      failure: Math.max(0, Number(next[providerKey]?.failure) || 0) };
+    if (isBackground) next[key] = { requests: used + 1 };
+    const cutoff = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+    const bounded = Object.fromEntries(Object.entries(next).filter(([entryKey]) => entryKey.slice(0, 10) >= cutoff).slice(-500));
+    return { ...current, aiUsageLedger: bounded };
+  });
+  return allowed ? { allowed: true } : { allowed: false, reason: 'background_daily_budget_exhausted', used: limit, limit };
+}
+
+export async function recordAIUsageOutcome({ dayKey, category = 'conversation', provider, success = false, promptCharacters = 0 } = {}) {
+  const day = String(dayKey || new Date().toISOString().slice(0, 10));
+  const safeCategory = String(category || 'conversation').slice(0, 40);
+  const safeProvider = String(provider || 'unknown').toLowerCase().slice(0, 40);
+  const chars = Math.max(0, Math.min(1000000, Math.floor(Number(promptCharacters) || 0)));
+  const pool = await getPersistentStore();
+  if (pool) {
+    await pool.query(`
+      UPDATE public.spi_tech_ai_usage_daily
+      SET success_count = success_count + $4,
+          failure_count = failure_count + $5,
+          prompt_characters = prompt_characters + $6,
+          updated_at = now()
+      WHERE usage_day = $1::date AND category = $2 AND provider = $3
+    `, [day, safeCategory, safeProvider, success ? 1 : 0, success ? 0 : 1, chars]);
+    return true;
+  }
+  await updateBotSettings((current) => {
+    const usage = { ...(current.aiUsageLedger || {}) };
+    const key = day + ':' + safeCategory + ':' + safeProvider;
+    const row = usage[key] || { requests: 0, success: 0, failure: 0 };
+    usage[key] = { ...row, success: Math.max(0, Number(row.success) || 0) + (success ? 1 : 0),
+      failure: Math.max(0, Number(row.failure) || 0) + (success ? 0 : 1),
+      promptCharacters: Math.max(0, Number(row.promptCharacters) || 0) + chars };
+    return { ...current, aiUsageLedger: usage };
+  });
+  return true;
+}
+
+export async function getAIUsageSummary({ days = 7 } = {}) {
+  const span = Math.max(1, Math.min(30, Math.floor(Number(days) || 7)));
+  const pool = await getPersistentStore();
+  if (pool) {
+    const result = await pool.query(`
+      SELECT usage_day, category, provider, request_count, success_count, failure_count, prompt_characters
+      FROM public.spi_tech_ai_usage_daily
+      WHERE usage_day >= (CURRENT_DATE - ($1::integer - 1))
+      ORDER BY usage_day DESC, category, provider
+    `, [span]);
+    return result.rows.map((row) => ({ day: String(row.usage_day).slice(0, 10), category: row.category,
+      provider: row.provider, requests: Number(row.request_count), success: Number(row.success_count),
+      failure: Number(row.failure_count), promptCharacters: Number(row.prompt_characters) }));
+  }
+  const settings = await getBotSettings();
+  const entries = Object.entries(settings.aiUsageLedger || {});
+  return entries.map(([key, row]) => {
+    const [day, category, provider] = key.split(':');
+    return { day, category, provider, requests: Number(row.requests) || 0,
+      success: Number(row.success) || 0, failure: Number(row.failure) || 0,
+      promptCharacters: Number(row.promptCharacters) || 0 };
+  }).filter((row) => Date.parse(row.day) >= Date.now() - span * 86400000);
 }
 
 export async function updateBotSettings(updater) {
