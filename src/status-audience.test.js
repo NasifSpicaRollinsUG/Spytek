@@ -43,7 +43,7 @@ test('uses updated privacy settings and resolves only the requested audience', (
   assert.deepEqual(result.audience, [first, second]);
 });
 
-test('maps LID and phone-number aliases for an optional owner mention', () => {
+test('owner identity mappings do not re-add the owner to the saved-contact audience', () => {
   const tracker = createStatusAudienceTracker({
     resolveAudience: (_privacy, context) => context.contacts.filter((jid) => jid === lid)
   });
@@ -54,9 +54,9 @@ test('maps LID and phone-number aliases for an optional owner mention', () => {
   tracker.completeFullContactSync();
 
   const result = tracker.resolve([first]);
-  assert.equal(result.ready, true);
-  assert.equal(result.ownerIncluded, true);
-  assert.equal(result.ownerMentionJid, lid);
+  assert.equal(result.ready, false);
+  assert.equal(result.ownerIncluded, false);
+  assert.equal(result.ownerMentionJid, null);
 });
 
 test('a deleted saved contact invalidates the snapshot until the next full sync', () => {
