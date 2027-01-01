@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createStatusAudienceTracker } from '../src/status-audience.js';
+import { createStatusAudienceTracker, resolveCurrentStatusAudience } from '../src/status-audience.js';
 
 const OWNER = '256700000001@s.whatsapp.net';
 const OTHER = '256700000002@s.whatsapp.net';
@@ -63,4 +63,17 @@ test('invalid and ambiguous JIDs are not added to the contact or mapping set', (
   assert.equal(tracker.recordMapping({ lid: LID, pn: '120363000000000000@g.us' }), false);
   assert.equal(tracker.getDiagnostics().contactCount, 0);
   assert.equal(tracker.getDiagnostics().mappingCount, 0);
+});
+
+test('Baileys string enum mode CONTACTS resolves the current saved-contact audience', () => {
+  const result = resolveCurrentStatusAudience(
+    { mode: 'CONTACTS', userJid: [], customLists: [] },
+    {
+      isCurrent: true,
+      contactsComplete: true,
+      contacts: [OTHER],
+      mappings: [{ lid: LID, pn: OTHER }]
+    }
+  );
+  assert.deepEqual(result, [LID]);
 });
