@@ -87,16 +87,16 @@ export function buildHistoricalArchiveFallback(question, archiveContext) {
   const subject = requested[1].trim().replace(/\s+/g, ' ');
   const lines = archive.split('\n').map((line) => {
     const match = line.match(/^\[([^\]]+)\]\s+([^:]+):\s*(.+)$/);
-    return match ? { time: match[1], speaker: match[2].trim(), text: match[3].trim() } : null;
+    return match ? { time: match[1], direction: /direction:\\s*outgoing/i.test(match[1]) ? 'outgoing' : /direction:\\s*incoming/i.test(match[1]) ? 'incoming' : null, speaker: match[2].trim(), text: match[3].trim() } : null;
   }).filter(Boolean);
   const assistantLine = (line) => /^(?:spi_tech|abbie)$/i.test(line.speaker);
   for (let i = 0; i < lines.length; i += 1) {
     const prompt = lines[i];
     const promptText = prompt.text.toLowerCase();
-    if (!assistantLine(prompt) || !(promptText.includes('favorite ' + subject.toLowerCase()) || promptText.includes('favourite ' + subject.toLowerCase()))) continue;
+    if (!(prompt.direction === 'outgoing' || assistantLine(prompt)) || !(promptText.includes('favorite ' + subject.toLowerCase()) || promptText.includes('favourite ' + subject.toLowerCase()))) continue;
     for (let j = i + 1; j < Math.min(lines.length, i + 4); j += 1) {
       const answer = lines[j];
-      if (assistantLine(answer)) continue;
+      if (answer.direction === 'outgoing' || assistantLine(answer)) continue;
       if (!answer.text || answer.text.length > 100 || /^\s*(?:i don't know|not sure|idk)\b/i.test(answer.text)) break;
       return 'You told me ' + answer.text.replace(/[.!?]+$/, '') + ' is your favourite ' + subject + '.';
     }
