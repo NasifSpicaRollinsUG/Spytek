@@ -12,6 +12,7 @@ import { getAbbieCharacterProfile, setAbbieCharacterProfileField, resetAbbieChar
 import { getCommandGuide } from './command-guide.js';
 import { saveOwnerTeachingLesson, listOwnerTeachingLessons, getOwnerTeachingLesson, removeOwnerTeachingLesson, clearOwnerTeachingLessons } from './owner-teaching.js';
 import { getAutonomyStatus, updateAutonomyControls, publishStatusNow, previewStatusPost } from './autonomy-engine.js';
+import { setAIProviderMode } from './brain.js';
 
 
 const digits = (value) => { let number = String(value || '').replace(/\D/g, ''); if (number.startsWith('2560')) number = '256' + number.slice(4); else if (number.startsWith('0') && number.length === 10) number = '256' + number.slice(1); return number; };
@@ -702,7 +703,7 @@ export async function handleOwnerCommand(sock, chat, commandText, prefix = '!') 
     const settings = await getBotSettings();
     if (mode === 'status') {
       await send(sock, chat, 'Response signatures: ' + (settings.responseSignaturesEnabled === true ? 'ON' : 'OFF')
-        + '\nGroq: ..  |  Gemini: ...  |  Self-research-assisted: .... (only when research actually supplies evidence)'
+        + '\nGroq: ..  |  Gemini: ...  |  Cloudflare: ....  |  Self-research-assisted: .... (only when research actually supplies evidence)'
         + '\nSignatures appear on their own final line. Engine identity is determined by the response pipeline.');
       return true;
     }
@@ -768,7 +769,7 @@ ${prefix}start private / ${prefix}stop private — private chats only
 ${prefix}features — feature overview
 
 2) AI AND REPLIES
-${prefix}ai status | auto | groq | gemini — choose AI routing
+${prefix}ai status | auto | groq | gemini | cloudflare — choose AI routing; cloudflare forces Cloudflare-only testing
 ${prefix}autostatus on|off|status|preview|now|history — automatic WhatsApp Status publishing
 ${prefix}signature status | on | off — response-engine signatures
 
@@ -862,15 +863,16 @@ Group overrides: ${overrides.filter(Boolean).length} ON, ${overrides.filter(v =>
     const mode = (args[0] || 'status').toLowerCase();
     const settings = await getBotSettings();
     if (mode === 'status') {
-      await send(sock, chat, `AI mode: ${settings.aiMode || 'auto'} (auto = Groq first, Gemini backup; optional OpenRouter last).`);
+      await send(sock, chat, `AI mode: ${settings.aiMode || 'auto'} (auto = Groq → Gemini → OpenRouter → Cloudflare; cloudflare = Cloudflare-only test).`);
       return true;
     }
-    if (!['auto','groq','gemini'].includes(mode)) {
-      await send(sock, chat, `Choose: ${prefix}ai auto, ${prefix}ai groq, or ${prefix}ai gemini.`);
+    if (!['auto','groq','gemini','cloudflare'].includes(mode)) {
+      await send(sock, chat, `Choose: ${prefix}ai auto, ${prefix}ai groq, ${prefix}ai gemini, or ${prefix}ai cloudflare.`);
       return true;
     }
     await updateBotSettings(s => ({ ...s, aiMode: mode }));
-    await send(sock, chat, `AI mode saved: ${mode}.${mode === 'auto' ? ' Groq first, Gemini backup.' : mode === 'groq' ? ' Groq only.' : ' Gemini only.'}`);
+    setAIProviderMode(mode);
+    await send(sock, chat, `AI mode saved: ${mode}.${mode === 'auto' ? ' Groq → Gemini → OpenRouter → Cloudflare fallback.' : mode === 'groq' ? ' Groq only.' : mode === 'gemini' ? ' Gemini only.' : ' Cloudflare Workers AI only; use this to test the Cloudflare text token and model.'}`);
     return true;
   }
   if (action === 'groups') {
