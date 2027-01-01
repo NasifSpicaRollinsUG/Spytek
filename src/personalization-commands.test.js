@@ -4,6 +4,8 @@ import { parsePrivatePersonalizationCommand } from './personalization-commands.j
 
 test('private !personalization commands accept documented actions', () => {
   assert.equal(parsePrivatePersonalizationCommand('!personalization'), 'show');
+  assert.equal(parsePrivatePersonalizationCommand('! personalization show'), 'show');
+  assert.equal(parsePrivatePersonalizationCommand('!  PERSONALIZATION   SHOW'), 'show');
   for (const action of ['show', 'clear', 'confirm', 'cancel']) {
     assert.equal(parsePrivatePersonalizationCommand('!personalization ' + action), action);
     assert.equal(parsePrivatePersonalizationCommand('!PERSONALIZATION ' + action.toUpperCase()), action);
@@ -12,6 +14,7 @@ test('private !personalization commands accept documented actions', () => {
 
 test('private natural-language personalization aliases remain supported', () => {
   assert.equal(parsePrivatePersonalizationCommand('personalization'), 'show');
+  assert.equal(parsePrivatePersonalizationCommand('Personalization show'), 'show');
   assert.equal(parsePrivatePersonalizationCommand('show my personalization'), 'show');
   assert.equal(parsePrivatePersonalizationCommand('what do you remember about me?'), 'show');
   assert.equal(parsePrivatePersonalizationCommand('forget my personalization'), 'clear');
