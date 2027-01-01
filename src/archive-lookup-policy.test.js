@@ -49,6 +49,12 @@ test('explicit yesterday requests retain a Kampala-local date range', () => {
   assert.ok(lastWeek.to);
 });
 
+test('specific personal-history questions are classified for archive search', () => {
+  const request = classifyHistoricalArchiveRequest('What did I tell you my favorite wrestler?', Date.UTC(2027, 0, 1), 'Africa/Kampala');
+  assert.equal(request.mode, 'relevance');
+  assert.equal(request.query, 'What did I tell you my favorite wrestler?');
+});
+
 test('historical fallback can answer a favourite-wrestler question from adjacent archived turns', () => {
   const archive = [
     '[1 Jan 2027, 20:28:00; original ISO: 2027-01-01T17:28:00.000Z] Spi_tech: Who is your favorite wrestler?',
