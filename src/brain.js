@@ -29,7 +29,7 @@ import { buildAbbieConversationAwareness, parseAbbieFastMemoryMessages } from '.
 import { shouldAbbieResearchQuestion, ABBIE_PRIVATE_RELIABILITY_INSTRUCTIONS } from './abbie-response-guardrails.js';
 import { ABBIE_PERSONAL_STATE_INSTRUCTIONS } from './abbie-personal-state.js';
 import { PERSONALIZATION_CORE_INSTRUCTIONS } from './personalization-engine.js';
-import { HUMAN_MIRROR_EXTRACTION_PROMPT, buildHumanMirrorExtractionInput, parseHumanMirrorUpdate } from './human-mirror-learning.js';
+import { HUMAN_MIRROR_EXTRACTION_PROMPT, buildHumanMirrorExtractionInput, parseHumanMirrorUpdate, shouldExtractHumanMirrorMemory } from './human-mirror-learning.js';
 
 const botName = process.env.BOT_NAME || 'Spi_tech';
 const MINE_MOOD_RESPONSE_FORMAT = `
@@ -1805,7 +1805,7 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     // Personal memory extraction is deliberately independent of reply generation.
     // This prevents a plain-text reply, research marker, or self-learning branch
     // from silently dropping the user's durable personalization update.
-    if (!isMine && humanMirrorScopeKey) {
+    if (!isMine && humanMirrorScopeKey && shouldExtractHumanMirrorMemory({ latestMessage: text, transcript: turn.transcript })) {
       try {
         const extraction = await generateAIText({
           systemPrompt: HUMAN_MIRROR_EXTRACTION_PROMPT,
@@ -1813,7 +1813,7 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
             latestMessage: text,
             transcript: turn.transcript,
             existingProfile: humanMirrorContext,
-            relevantHistory: fastMemoryContext
+            relevantHistory: [fastMemoryContext, archiveContext].filter(Boolean).join('\n\n')
           }),
           maxOutputTokens: 500,
           temperature: 0.1,
