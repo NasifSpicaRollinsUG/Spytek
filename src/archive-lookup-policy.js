@@ -97,7 +97,7 @@ export function buildHistoricalArchiveFallback(question, archiveContext) {
     for (let j = i + 1; j < Math.min(lines.length, i + 4); j += 1) {
       const answer = lines[j];
       if (answer.direction === 'outgoing' || assistantLine(answer)) continue;
-      if (!answer.text || answer.text.length > 100 || /^\s*(?:i don't know|not sure|idk)\b/i.test(answer.text)) break;
+      if (!answer.text || answer.text.length > 100 || /^\s*(?:i don't know|i (?:don't|do not)(?: really)? have|no (?:favorite|favourite)|none|not sure|idk)\b/i.test(answer.text)) break;
       return 'You told me ' + answer.text.replace(/[.!?]+$/, '') + ' is your favourite ' + subject + '.';
     }
   }
