@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { localConversationReply } from '../src/local-engine.js';
+import { shouldAbbiePreferPersonalMemoryQuestion } from '../src/abbie-response-guardrails.js';
 import {
   rememberBotReply,
   startDirectGroupConversation,
@@ -125,4 +126,12 @@ test('JSON-mode provider requests always contain lowercase json in a message', (
 
 test('AI provider policy always uses Groq first and Gemini as automatic fallback', () => {
   assert.equal(getAIProviderMode(), 'auto');
+});
+
+test('personal memory questions bypass public research and are recognised in natural wording', () => {
+  assert.equal(shouldAbbiePreferPersonalMemoryQuestion('What is my favorite wrestler?'), true);
+  assert.equal(shouldAbbiePreferPersonalMemoryQuestion("Who's my favourite team?"), true);
+  assert.equal(shouldAbbiePreferPersonalMemoryQuestion('What do you remember about me?'), true);
+  assert.equal(shouldAbbiePreferPersonalMemoryQuestion('Who won the latest wrestling championship?'), false);
+  assert.equal(shouldAbbiePreferPersonalMemoryQuestion('What is the current WWE roster?'), false);
 });
