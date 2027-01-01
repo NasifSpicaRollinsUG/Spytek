@@ -86,12 +86,12 @@ async function api(path,options){
 function metric(label,value){const card=document.createElement("div");card.className="metric";const name=document.createElement("span");name.className="muted";name.textContent=label;const strong=document.createElement("strong");strong.textContent=String(value);card.append(name,strong);return card;}
 function formatBytes(value){const bytes=Math.max(0,Number(value)||0);if(bytes<1024)return bytes+" B";const units=["KB","MB","GB","TB"];let amount=bytes/1024,index=0;while(amount>=1024&&index<units.length-1){amount/=1024;index++;}return amount.toFixed(2)+" "+units[index];}
 function renderAIUsage(data){
- const rows=Array.isArray(data)?data:(data?.rows||[]);const root=byId("aiUsageMetrics");const body=byId("aiUsageRows");
+ const rows=Array.isArray(data)?data:(data?.rows||[]);const budget=Math.max(1,Number(data?.budget)||40);const root=byId("aiUsageMetrics");const body=byId("aiUsageRows");
  const background=(rows||[]).filter(row=>row.category==="background_total"&&row.provider==="all");
  const conversations=(rows||[]).filter(row=>row.category==="conversation"&&row.provider!=="all");
  const bgCount=background.reduce((sum,row)=>sum+(Number(row.requests)||0),0);
  const conversationCount=conversations.reduce((sum,row)=>sum+(Number(row.requests)||0),0);
- root.replaceChildren(metric("Background requests (7 days)",bgCount),metric("Conversation requests (7 days)",conversationCount),metric("Background daily budget",40),metric("Tracked provider/category rows",(rows||[]).length));
+ root.replaceChildren(metric("Background requests (7 days)",bgCount),metric("Conversation requests (7 days)",conversationCount),metric("Background daily budget",budget),metric("Tracked provider/category rows",(rows||[]).length));
  body.replaceChildren();
  for(const row of (rows||[]).slice(0,150)){
   const tr=document.createElement("tr");
@@ -131,6 +131,7 @@ let archiveCursor=null;let archiveHasMore=false;async function loadArchive(older
 async function downloadArchiveMedia(id){const response=await fetch("/api/dashboard/mine/archive/"+encodeURIComponent(id)+"/media",{headers:{Authorization:"Bearer "+byId("token").value.trim()}});if(!response.ok)throw new Error("Could not retrieve archived media.");const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="mine-attachment";link.click();URL.revokeObjectURL(url);}
 async function refresh(){
  const data=await api("/api/dashboard/summary");
+ try { renderAIUsage(await api("/api/dashboard/ai-usage")); } catch (error) { byId("aiUsageMetrics").replaceChildren(metric("AI usage ledger","UNAVAILABLE")); }
  connected=true;
  byId("metrics").replaceChildren(
   metric("WhatsApp",data.whatsapp),
