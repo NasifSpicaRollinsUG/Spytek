@@ -273,7 +273,7 @@ export async function queueCloudMemoryMessage(record) {
 const dayKey = (value) => new Date(value).toISOString().slice(0, 10);
 async function uploadBatch(rows, c) {
   const records = rows.map((row) => row.payload).filter(Boolean);
-  const searchTerms = [...new Set(records.flatMap((record) => createCloudMemoryRecallTerms([record.text, record.senderName, record.senderId, record.messageType].join(' '))))].slice(0, 500);
+  const searchTerms = [...new Set(records.flatMap((record) => createCloudMemoryRecallTerms([record.text, record.senderName, record.messageType].join(' '))))].slice(0, 500);
   const compressed = gzipSync(Buffer.from(records.map((item) => JSON.stringify(item)).join('\n') + '\n'));
   const batchId = hash(rows.map((row) => row.id).sort().join('\n')).slice(0, 32);
   const first = rows[0];
