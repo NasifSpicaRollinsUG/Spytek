@@ -18,6 +18,7 @@ test('Status publishing requires the recorded owner approval and enable flag', (
   assert.equal(normalizeAutonomySettings({
     statusAutoPublish: true,
     statusPublisherAuthorized: true,
+    statusPublisherApprovalVersion: 1,
     statusAudienceReady: false
   }).statusAutoPublish, true);
 });
@@ -96,5 +97,5 @@ test('Status image captions may be omitted or kept short and conversational', ()
   })).text, 'A little sunshine ☀️');
   assert.equal(parseAutonomyDecision(JSON.stringify({
     action: 'status_image', text: 'x'.repeat(161), prompt: 'A candid garden portrait in warm light'
-  })), null);
+  })).text.length, 160);
 });
