@@ -93,6 +93,7 @@ export function parseAutonomyDecision(value) {
   const text = typeof parsed.text === 'string' ? parsed.text.trim().slice(0, 1200) : '';
   const prompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim().slice(0, 800) : '';
   if (action !== 'none' && action.endsWith('_text') && (text.length < 12 || text.length > 1200)) return null;
+  if (action === 'status_image' && (text.length < 12 || text.length > 1200)) return null;
   if (['group_image', 'status_image'].includes(action) && prompt.length < 8) return null;
   if (action === 'group_audio' && (text.length < 12 || text.length > 900)) return null;
   return { action, text, prompt };
@@ -138,10 +139,10 @@ async function generateDecision({ scope, groupName = '', summary = null, now = D
     'For statuses, create an original natural blend of intelligence, creativity, humour and reflection, grounded in Abbie’s verified knowledge and personality. Do not claim to represent the owner personally.',
     'When today has a supplied calendar observance, consider a timely and original Status that respectfully reflects its meaning. Never invent dates, historical facts or personal stories. If a supplied observance is marked tentative, do not publish an announcement for it unless the date is explicitly confirmed by an authoritative current source. An observance marked ownerOnly is the owner’s birthday: a birthday greeting on Status is explicitly welcome, but do not invent the owner’s name, age or personal details. Treat ownerOnly as private planner metadata, not wording to expose. Do not force a post: choose none if the occasion does not warrant one or the content would be repetitive.',
     scope === 'status'
-      ? 'For this Status-only task, choose only status_text or none. No approved no-cost image provider is configured for automatic publishing, so do not select status_image or call a paid image service.'
+      ? 'For this Status-only task, choose status_text, status_image, or none. Use status_image when a relevant, tasteful image materially improves the message. For status_image, provide BOTH a concise natural caption in text and a detailed visual prompt in prompt. WhatsApp displays the caption separately below the photo. Do not render words, captions, logos, watermarks or typography inside the image. Use status_text when an image adds no value. Never force a post.'
       : 'For other scopes, choose the most useful format. Never force a rotation or choose an image merely for variety. Prefer none when neither format adds value.',
     'A maximum of two Status posts may be published per Kampala calendar day. This is a ceiling, never a posting target. Zero or one post is completely acceptable.',
-    'For image actions, provide a visual prompt only; do not include text that makes unsupported factual claims. Do not rely on a paid image-generation service.',
+    'For image actions, provide a visual prompt only for the image itself; keep all wording in the separate text/caption field. Do not include unsupported factual claims, visible lettering, captions, logos or watermarks in generated images.',
     'Never publish unless the owner has explicitly authorised the publisher and the exact current WhatsApp Status audience has been resolved from synced privacy settings. Never derive viewers from group membership.',
     'Return exactly one JSON object: {"action":"none|group_text|group_image|group_audio|status_text|status_image","text":"...","prompt":"..."}.'
   ].join('\n');
@@ -281,12 +282,30 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
       await recordAudit(auditEntry('status_cycle', 'no_post_selected', { scope: 'status' }));
       return false;
     }
-    if (decision.action !== 'status_text') {
-      await recordAudit(auditEntry('status_cycle', 'format_unavailable_without_free_provider', {
+    if (!['status_text', 'status_image'].includes(decision.action)) {
+      await recordAudit(auditEntry('status_cycle', 'unsupported_status_format', {
         scope: 'status',
         requestedFormat: decision.action
       }));
       return false;
+    }
+
+    // Generate image media before reserving a daily publishing slot. A provider
+    // failure cannot consume quota or silently fall back to a text-only post.
+    let statusContent = { text: decision.text };
+    if (decision.action === 'status_image') {
+      try {
+        const image = await requestCloudflareImage({ prompt: decision.prompt });
+        statusContent = { image, mimetype: 'image/png', caption: decision.text };
+      } catch (error) {
+        await recordAudit(auditEntry('status_image', 'image_generation_failed', {
+          scope: 'status',
+          provider: 'cloudflare_workers_ai',
+          error: String(error?.message || error).slice(0, 180)
+        }));
+        await scheduleStatusRetry(now);
+        return false;
+      }
     }
 
     let diagnostics = typeof tracker.getDiagnostics === 'function' ? tracker.getDiagnostics() : null;
@@ -360,7 +379,19 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
     const sendOptions = { statusJidList: resolution.audience };
     if (resolution.ownerMentionJid) sendOptions.statusMentions = [resolution.ownerMentionJid];
 
-    const sent = await sock.sendMessage('status@broadcast', { text: decision.text }, sendOptions);
+    // Image generation can take time; re-check audience revision before sending.
+    if (typeof tracker.isRevisionCurrent === 'function' && !tracker.isRevisionCurrent(resolution.revision)) {
+      resolution = tracker.resolve(ownerJids);
+      if (!resolution.ready) {
+        await recordAudit(auditEntry('status_cycle', 'audience_changed_before_send', {
+          scope: 'status', reason: resolution.reason || 'audience_changed'
+        }));
+        await scheduleStatusRetry(now);
+        return false;
+      }
+    }
+
+    const sent = await sock.sendMessage('status@broadcast', statusContent, sendOptions);
     if (!sent?.key?.id) {
       throw new Error('WhatsApp did not confirm a Status message ID.');
     }
@@ -377,7 +408,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
     } catch (error) {
       console.warn('Status was accepted but its timestamp could not be saved:', error?.message || error);
     }
-    await recordAudit(auditEntry('status_text', 'accepted_by_whatsapp', {
+    await recordAudit(auditEntry(decision.action, 'accepted_by_whatsapp', {
       scope: 'status',
       messageId: String(sent.key.id).slice(0, 100),
       audienceSize: resolution.audience.length,
@@ -403,7 +434,13 @@ export async function publishStatusNow(sock, publisherContext = {}, now = Date.n
 
 export async function previewStatusPost(now = Date.now()) {
   const decision = await generateDecision({ scope: 'status', now });
-  return decision?.action === 'status_text' ? decision.text : null;
+  if (!decision || decision.action === 'none') return null;
+  if (decision.action === 'status_text') return { action: decision.action, text: decision.text };
+  if (decision.action === 'status_image') {
+    const image = await requestCloudflareImage({ prompt: decision.prompt });
+    return { action: decision.action, text: decision.text, image };
+  }
+  return null;
 }
 
 export async function ensureStatusPublisherActivation() {
