@@ -87,7 +87,7 @@ export function buildHistoricalArchiveFallback(question, archiveContext) {
   const subject = requested[1].trim().replace(/\s+/g, ' ');
   const lines = archive.split('\n').map((line) => {
     const match = line.match(/^\[([^\]]+)\]\s+([^:]+):\s*(.+)$/);
-    return match ? { time: match[1], direction: /direction:\\s*outgoing/i.test(match[1]) ? 'outgoing' : /direction:\\s*incoming/i.test(match[1]) ? 'incoming' : null, speaker: match[2].trim(), text: match[3].trim() } : null;
+    return match ? { time: match[1], direction: /direction:\s*outgoing/i.test(match[1]) ? 'outgoing' : /direction:\s*incoming/i.test(match[1]) ? 'incoming' : null, speaker: match[2].trim(), text: match[3].trim() } : null;
   }).filter(Boolean);
   const assistantLine = (line) => /^(?:spi_tech|abbie)$/i.test(line.speaker);
   for (let i = 0; i < lines.length; i += 1) {
