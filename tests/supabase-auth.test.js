@@ -60,3 +60,23 @@ test('Supabase auth store completes queued writes before a subsequent read', asy
 
   assert.deepEqual(restored['42'].key, value.key);
 });
+
+test('Supabase auth store retries transient PostgreSQL connection failures', async () => {
+  const { pool } = createPool();
+  let attempts = 0;
+  const originalQuery = pool.query.bind(pool);
+  pool.query = async (sql, params = []) => {
+    if (sql.startsWith('SELECT id FROM') && attempts++ === 0) {
+      const error = new Error('connection terminated unexpectedly');
+      error.code = '08006';
+      throw error;
+    }
+    return originalQuery(sql, params);
+  };
+
+  const { state } = await useSupabaseAuthState(pool, './missing-auth-test-folder');
+  await state.keys.set({ session: { 'retry-device': { key: Buffer.from([4, 5, 6]) } } });
+  const restored = await state.keys.get('session', ['retry-device']);
+  assert.deepEqual(restored['retry-device'].key, Buffer.from([4, 5, 6]));
+  assert.equal(attempts, 1);
+});
