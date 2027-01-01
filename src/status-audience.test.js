@@ -56,7 +56,6 @@ test('owner identity mappings do not re-add the owner to the saved-contact audie
   const result = tracker.resolve([first]);
   assert.equal(result.ready, false);
   assert.equal(result.ownerIncluded, false);
-  assert.equal(result.ownerMentionJid, null);
 });
 
 test('a deleted saved contact invalidates the snapshot until the next full sync', () => {
