@@ -4,6 +4,7 @@ import {
   updateBotSettings,
   getGroupActivityStats,
   getMineMonitoringSummary,
+  getAIUsageSummary,
   getMineArchiveSummary,
   listMineArchiveMessages,
   deleteMineArchiveMessages,
@@ -64,7 +65,7 @@ table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;
 <header><div class="row" style="justify-content:space-between"><div><h1>Spi_tech Control Room</h1><div class="muted">Private owner dashboard</div></div><button id="refresh">Refresh</button></div>
 <p class="muted">Enter your dashboard access token. It is held only in this page's memory and is not saved in the browser.</p>
 <div class="row"><input id="token" type="password" autocomplete="off" placeholder="OWNER_DASHBOARD_TOKEN" style="flex:1;min-width:220px"><button id="connect">Connect</button></div><p id="status" class="status muted">Not connected</p></header>
-<section class="grid" id="metrics"></section><section class="panel"><h2>Mine monitoring</h2><div class="grid" id="mineMetrics"></div><p class="muted" id="mineLastEvent">No Mine events recorded.</p><div id="mineEvents" class="muted"></div></section>
+<section class="grid" id="metrics"></section><section class="panel"><h2>AI usage and quota protection</h2><p class="muted">Provider requests by day, task category and provider. Prompt contents and credentials are never recorded.</p><div class="grid" id="aiUsageMetrics"></div><div style="overflow-x:auto"><table><thead><tr><th>Day</th><th>Category</th><th>Provider</th><th>Requests</th><th>Success</th><th>Failures</th></tr></thead><tbody id="aiUsageRows"></tbody></table></div></section><section class="panel"><h2>Mine monitoring</h2><div class="grid" id="mineMetrics"></div><p class="muted" id="mineLastEvent">No Mine events recorded.</p><div id="mineEvents" class="muted"></div></section>
 <section class="panel"><h2>Cloud Monster Memory storage</h2><p class="muted">Encrypted long-term WhatsApp archive in object storage. This panel reports capacity and queue health; it does not expose message contents or encryption secrets.</p><div class="grid" id="cloudMemoryMetrics"></div><p class="muted" id="cloudMemoryNote">Connect to inspect cloud archive storage.</p></section>
 <section class="panel"><h2>Mine full-chat archive</h2><p class="muted">Encrypted message and media archive. Nothing is automatically deleted.</p><div class="grid" id="archiveMetrics"></div><div class="row"><label>Conversation <select id="archivePersona"><option value="girlfriend">Spi_girl</option><option value="test">Your Mine test chat</option></select></label><button id="refreshArchive">Load messages</button><button id="loadOlder" hidden>Load older</button><button id="deleteSelected">Delete selected</button></div><div id="archiveMessages" class="muted">Connect to load archived messages.</div></section>
 <p id="lastError" class="muted">No runtime errors recorded.</p>
@@ -84,6 +85,20 @@ async function api(path,options){
 }
 function metric(label,value){const card=document.createElement("div");card.className="metric";const name=document.createElement("span");name.className="muted";name.textContent=label;const strong=document.createElement("strong");strong.textContent=String(value);card.append(name,strong);return card;}
 function formatBytes(value){const bytes=Math.max(0,Number(value)||0);if(bytes<1024)return bytes+" B";const units=["KB","MB","GB","TB"];let amount=bytes/1024,index=0;while(amount>=1024&&index<units.length-1){amount/=1024;index++;}return amount.toFixed(2)+" "+units[index];}
+function renderAIUsage(rows){
+ const root=byId("aiUsageMetrics");const body=byId("aiUsageRows");
+ const background=(rows||[]).filter(row=>row.category==="background_total"&&row.provider==="all");
+ const conversations=(rows||[]).filter(row=>row.category==="conversation"&&row.provider!=="all");
+ const bgCount=background.reduce((sum,row)=>sum+(Number(row.requests)||0),0);
+ const conversationCount=conversations.reduce((sum,row)=>sum+(Number(row.requests)||0),0);
+ root.replaceChildren(metric("Background requests (7 days)",bgCount),metric("Conversation requests (7 days)",conversationCount),metric("Background daily budget",40),metric("Tracked provider/category rows",(rows||[]).length));
+ body.replaceChildren();
+ for(const row of (rows||[]).slice(0,150)){
+  const tr=document.createElement("tr");
+  for(const value of [row.day,row.category,row.provider,row.requests,row.success,row.failure]){const td=document.createElement("td");td.textContent=String(value??"");tr.append(td);}
+  body.append(tr);
+ }
+}
 function renderCloudMemoryStatus(memory){
  const root=byId("cloudMemoryMetrics");
  root.replaceChildren(
@@ -284,6 +299,14 @@ export function registerDashboardRoutes(app, getRuntimeState, getGroups, getClou
     }
   });
 
+
+  app.get('/api/dashboard/ai-usage', authorize, async (req, res) => {
+    try { return res.json(await getAIUsageSummary({ days: 7 })); }
+    catch (error) {
+      console.error('AI usage dashboard status failed:', error.message);
+      return res.status(503).json({ error: 'AI usage ledger is temporarily unavailable.' });
+    }
+  });
 
   app.get('/api/dashboard/cloud-memory', authorize, async (req, res) => {
     try {
