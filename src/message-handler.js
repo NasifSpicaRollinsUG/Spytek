@@ -50,7 +50,8 @@ import {
 
 import { handleOwnerCommand, handleOwnerVoiceModerationCommand, handlePendingRulebookImport, parseVoiceInfoCommand, normalizeOwnerCommandText } from './owner-commands.js';
 import { prepareConversationalOwnerRequest } from './abbie-conversational-owner.js';
-import { processIncomingMedia, downloadMineArchiveMedia } from './media.js';
+import { processIncomingMedia, downloadMineArchiveMedia, downloadIncomingPhoto } from './media.js';
+import { registerAbbiePhoto, getAbbieMasterPhoto, listAbbiePhotos, removeAbbieGalleryPhoto } from './abbie-photo-library.js';
 import { parseGenerateCommand, isImageEditPrompt, generateAndSendImage } from './image-generation.js';
 import { recordGroupChatMessage, getRecentGroupChatMessages } from './group-chat-context.js';
 import { renderGroupChatImage } from './group-chat-image.js';
@@ -969,6 +970,46 @@ async function handleMessageInternal(sock, message) {
       }
     }
 
+
+    // Owner-managed, immutable Abbie photo library. Registration requires a
+    // photo attached to the explicit command; image bytes are stored unchanged.
+    const abbiePhotoCommand = privateText.match(/^!abbie\\s+photo\\s+(add\\s+(master|gallery)|master|list|remove\\s+([a-f0-9-]{8,36}))\\s*$/i);
+    if (isOwner && abbiePhotoCommand) {
+      const operation = String(abbiePhotoCommand[1] || '').toLowerCase();
+      if (operation.startsWith('add ')) {
+        if (!unwrapMessage(message).imageMessage) {
+          await sock.sendMessage(replyJid, { text: 'Attach Abbie’s original photo with the caption !abbie photo add master (first master only) or !abbie photo add gallery.' });
+          return;
+        }
+        try {
+          const photo = await downloadIncomingPhoto(sock, message);
+          const result = await registerAbbiePhoto({ ...photo, category: abbiePhotoCommand[2].toLowerCase() });
+          await sock.sendMessage(replyJid, { text: result.saved
+            ? 'Abbie photo saved unchanged in her protected library. SHA-256: ' + result.sha256
+            : 'A master photo is already registered (' + result.id + '). It was not replaced. Add this as a gallery photo instead.' });
+        } catch (error) {
+          await sock.sendMessage(replyJid, { text: 'I could not register that photo: ' + String(error.message || error).slice(0, 220) });
+        }
+        return;
+      }
+      if (operation === 'master') {
+        const photo = await getAbbieMasterPhoto();
+        if (!photo) await sock.sendMessage(replyJid, { text: 'No master photo is registered yet. Send the original photo with caption !abbie photo add master.' });
+        else await sock.sendMessage(replyJid, { image: photo.bytes, mimetype: photo.mimeType, caption: 'Abbie — protected original master photo.' });
+        return;
+      }
+      if (operation === 'list') {
+        const photos = await listAbbiePhotos();
+        await sock.sendMessage(replyJid, { text: photos.length
+          ? 'Abbie photo library:\\n' + photos.map((item) => '• ' + item.id + ' — ' + item.category + ' — ' + Math.round(item.byteLength / 1024) + ' KB').join('\\n')
+          : 'Abbie’s photo library is empty.' });
+        return;
+      }
+      const removed = await removeAbbieGalleryPhoto(abbiePhotoCommand[3]);
+      await sock.sendMessage(replyJid, { text: removed ? 'Gallery photo removed.' : 'That photo was not found, or it is the protected master and cannot be removed with this command.' });
+      return;
+    }
+
     if (isOwner && (privateCommandText.startsWith(prefix) || conversationalOwnerRequest?.command)) {
       console.info('[OWNER_CHAT_DIAG]', JSON.stringify({
         incoming: jidKind(remoteJid),
@@ -1117,6 +1158,19 @@ async function handleMessageInternal(sock, message) {
         console.error('Owner command failed:', ownerCommandText.split(' ')[0] || '(empty)', error?.message || error);
         return sock.sendMessage(replyJid, { text: 'That command failed before it could complete. Please try again; the failure has been logged for repair.' });
       }
+    }
+
+
+    // Serve the exact stored master bytes for direct photo requests. Never run
+    // the master through an image model, resize pipeline, or editing provider.
+    if (/\\b(?:send|show|share|give)\\s+(?:me\\s+)?(?:your|abbie'?s?)\\s+(?:photo|picture|pic|photograph)\\b|\\bwhat\\s+do\\s+you\\s+look\\s+like\\b/i.test(privateText)) {
+      const master = await getAbbieMasterPhoto();
+      if (!master) {
+        await sock.sendMessage(replyJid, { text: 'I do not have my protected original photo registered yet.' });
+      } else {
+        await sock.sendMessage(replyJid, { image: master.bytes, mimetype: master.mimeType, caption: 'This is my original photo. 💚' });
+      }
+      return;
     }
 
     // The verified owner can always use private AI. When private AI is disabled
