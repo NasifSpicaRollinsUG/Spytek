@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   normalizeAutonomySettings,
   buildStatusSendOptions,
+  buildStatusImageContent,
   getKampalaDateKey,
   getStatusPostsToday,
   canPublishStatusToday,
@@ -114,4 +115,40 @@ test('Status audience remains unchanged when no creator identity is available', 
   assert.deepEqual(buildStatusSendOptions({ audience: ['friend@lid'] }), {
     statusJidList: ['friend@lid']
   });
+});
+
+test('plain-text Status decisions are rejected by the autonomy parser', () => {
+  assert.equal(parseAutonomyDecision(JSON.stringify({
+    action: 'status_text',
+    text: 'Happy New Year! Here is to a clean slate.'
+  })), null);
+});
+
+test('Status publisher content requires real image bytes and a supported image MIME type', () => {
+  assert.throws(() => buildStatusImageContent({ text: 'text-only status' }), /image is missing or empty/);
+  assert.throws(() => buildStatusImageContent({ image: Buffer.from('fake image') }), /unsupported or missing MIME type/);
+  assert.throws(() => buildStatusImageContent({ image: Buffer.alloc(0), mimetype: 'image/png' }), /image is missing or empty/);
+});
+
+test('Status image caption stays separate from the actual image payload', () => {
+  const image = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  const content = buildStatusImageContent({
+    image,
+    mimetype: 'image/png',
+    caption: 'Happy New Year!'
+  });
+  assert.equal(content.image, image);
+  assert.equal(content.mimetype, 'image/png');
+  assert.equal(content.caption, 'Happy New Year!');
+  assert.equal(Object.hasOwn(content, 'text'), false);
+});
+
+test('photo-only Status can be published without a caption', () => {
+  const content = buildStatusImageContent({
+    image: Buffer.from([0xff, 0xd8, 0xff]),
+    mimetype: 'image/jpeg',
+    caption: ''
+  });
+  assert.equal(content.caption, undefined);
+  assert.equal(content.image.length, 3);
 });
