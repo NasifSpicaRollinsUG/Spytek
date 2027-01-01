@@ -14,6 +14,18 @@ test('independent memory extraction parses structured updates and null safely', 
   assert.equal(parseHumanMirrorUpdate('{"humanMirrorUpdate":'), null);
 });
 
+test('an explicit interest survives extraction parsing and state consolidation', async () => {
+  const { createEmptyHumanMirrorState, mergeHumanMirrorUpdate, formatHumanMirrorUserProfile } = await import('./human-mirror-state.js');
+  const extracted = parseHumanMirrorUpdate(JSON.stringify({
+    humanMirrorUpdate: {
+      observations: [{ category: 'interest', value: 'enjoys professional wrestling', evidence: 'explicit', confidence: 0.95 }]
+    }
+  }));
+  const saved = mergeHumanMirrorUpdate(createEmptyHumanMirrorState(), extracted, Date.now());
+  assert.equal(saved.observations.length, 1);
+  assert.match(formatHumanMirrorUserProfile(saved), /enjoys professional wrestling/);
+});
+
 test('memory extraction input is bounded and includes existing profile for corrections', () => {
   const input = buildHumanMirrorExtractionInput({
     latestMessage: 'I actually prefer short replies.',
