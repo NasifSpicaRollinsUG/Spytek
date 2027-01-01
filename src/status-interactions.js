@@ -182,7 +182,7 @@ export async function processStatusInteraction(sock, message) {
 
     const authorContext = await getStatusAuthorPersonalization(record);
     const systemPrompt = ABBIE_PERSONA_INSTRUCTIONS + '\n\n' + PERSONALIZATION_CORE_INSTRUCTIONS +
-      '\n\nSTATUS INTERACTION POLICY: Think through identity, available evidence, context, relevance, privacy and boundaries before selecting a response. Every eligible Status requires a reaction. For personal Statuses, actively look for a genuine, evidence-grounded opportunity to begin a private conversation with one thoughtful question; do not force a reply when there is no natural opening. Do not reveal analysis. Return only the requested JSON.';
+      '\n\nSTATUS INTERACTION POLICY: Every eligible Status must receive one context-appropriate emoji reaction. A private reply is optional, selective and much rarer than reactions: send one only when there is a genuinely worthwhile, specific response to this Status. Do not actively seek a reason to reply, do not force conversation, and do not default to a question. Reaction-only is the normal outcome. Do not reveal analysis. Return only the requested JSON.';
     let decision = { action: 'none' };
     for (let attempt = 0; attempt < 2 && decision.action === 'none'; attempt += 1) {
       const raw = await generateAIText({
