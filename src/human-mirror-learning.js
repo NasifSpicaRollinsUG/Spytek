@@ -57,7 +57,7 @@ export function shouldExtractHumanMirrorMemory({ latestMessage = '', transcript 
   const latest = String(latestMessage || '').trim();
   if (!latest || latest.length > 1200) return false;
   // A question asking Abbie to recall something is not a new personal fact.
-  if (/\b(?:what did i tell you|what did i say|do you remember|who did i say|what was my)\b/i.test(latest)) return false;
+  if (/\b(?:what did i tell you|what did i say|do you remember|who did i say|what was my|what is my|what's my|who is my|who's my|which is my|which are my)\b/i.test(latest) && /[?]$/.test(latest)) return false;
   const explicitSelfStatement = /\b(?:i\s+(?:really\s+)?(?:like|love|enjoy|prefer|hate|dislike|want|need|hope|plan|study|work|play|follow)|i(?:'m| am)\s+(?:trying|learning|working|studying)|my\s+(?:favorite|favourite|goal|preference|plan|interest)|actually\s+(?:i|my)|i\s+used\s+to)\b/i;
   if (explicitSelfStatement.test(latest)) return true;
   const previousAssistantQuestion = [...(Array.isArray(transcript) ? transcript : [])].reverse()
