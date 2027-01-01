@@ -109,6 +109,18 @@ export function buildStatusImageContent(media = {}) {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimetype)) {
     throw new Error('Status image has an unsupported or missing MIME type.');
   }
+  const isPng = image.length >= 8
+    && image.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const isJpeg = image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
+  const isWebp = image.length >= 12
+    && image.toString('ascii', 0, 4) === 'RIFF'
+    && image.toString('ascii', 8, 12) === 'WEBP';
+  const signatureMatches = (mimetype === 'image/png' && isPng)
+    || (mimetype === 'image/jpeg' && isJpeg)
+    || (mimetype === 'image/webp' && isWebp);
+  if (!signatureMatches) {
+    throw new Error('Status image bytes do not match the declared image MIME type.');
+  }
   const caption = typeof media.caption === 'string' ? media.caption.trim().slice(0, 160) : '';
   return {
     image,
