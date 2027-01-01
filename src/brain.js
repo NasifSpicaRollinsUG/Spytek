@@ -1858,7 +1858,7 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
     console.error('Spi_tech private conversation core error:', error.message);
   }
 
-  const archiveFallback = !isMine ? buildHistoricalArchiveFallback(text, archiveContext) : null;
+  const archiveFallback = persona !== 'mine' ? buildHistoricalArchiveFallback(text, archiveContext) : null;
   if (archiveFallback) {
     rememberBotReply(chatId, archiveFallback);
     console.info('Spi_tech answered a historical personal-fact question from the durable archive without an AI-provider request.');
