@@ -1107,9 +1107,15 @@ async function handleMessageInternal(sock, message) {
         }
         return;
       }
-      const handled = await handleOwnerCommand(sock, replyJid, ownerCommandText, prefix);
-      if (handled) return;
-      return sock.sendMessage(replyJid, { text: `Unknown owner command. Send ${prefix}help to see the control panel.` });
+      try {
+        const handled = await handleOwnerCommand(sock, replyJid, ownerCommandText, prefix);
+        if (handled) return;
+        console.warn('Owner command was not recognised:', ownerCommandText.split(/\\s+/)[0] || '(empty)');
+        return sock.sendMessage(replyJid, { text: `Unknown owner command. Send ${prefix}help to see the control panel.` });
+      } catch (error) {
+        console.error('Owner command failed:', ownerCommandText.split(/\\s+/)[0] || '(empty)', error?.message || error);
+        return sock.sendMessage(replyJid, { text: `That command failed before it could complete. Please try again; the failure has been logged for repair.\` });
+      }
     }
 
     // The verified owner can always use private AI. When private AI is disabled
