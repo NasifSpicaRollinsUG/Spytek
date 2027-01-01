@@ -560,7 +560,11 @@ async function requestGeminiModel(model, apiKey, payload, attempts = 2, { prompt
           .trim();
 
         if (answer) {
-          await recordAIProviderOutcome('gemini', true, promptCharacters);
+          await recordAIProviderOutcome('gemini', true, promptCharacters, {
+            promptTokens: data.usageMetadata?.promptTokenCount,
+            completionTokens: data.usageMetadata?.candidatesTokenCount,
+            totalTokens: data.usageMetadata?.totalTokenCount
+          });
           return { answer, retryable: false };
         }
 
@@ -777,7 +781,11 @@ async function requestOpenAICompatible({ provider, apiKey, model, endpoint, payl
         console.error(`Spi_tech ${provider}: HTTP success but response contained no text.`);
         return null;
       }
-      await recordAIProviderOutcome(provider, true, promptCharacters);
+      await recordAIProviderOutcome(provider, true, promptCharacters, {
+        promptTokens: data.usage?.prompt_tokens,
+        completionTokens: data.usage?.completion_tokens,
+        totalTokens: data.usage?.total_tokens
+      });
       console.info(`Spi_tech ${provider}: response received successfully.`);
       return answer;
     } catch (error) {
