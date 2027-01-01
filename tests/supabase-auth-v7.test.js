@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { proto } from '@whiskeysockets/baileys';
 import { useSupabaseAuthState } from '../src/supabase-auth.js';
 
 function createFakePool() {
@@ -8,6 +9,12 @@ function createFakePool() {
     rows,
     async query(sql, params = []) {
       if (sql.startsWith('SELECT id FROM')) return { rows: [] };
+      if (sql.startsWith('SELECT id, value FROM')) {
+        const requestedIds = new Set(params[0]);
+        return { rows: [...rows.entries()]
+          .filter(([id]) => requestedIds.has(id))
+          .map(([id, value]) => ({ id, value })) };
+      }
       if (sql.startsWith('SELECT value FROM')) {
         const value = rows.get(params[0]);
         return { rows: value === undefined ? [] : [{ value }] };
@@ -51,4 +58,35 @@ test('PostgreSQL auth store persists Baileys v7 LID and device key categories ge
   });
   assert.deepEqual(deviceLists['pn-user'], ['0', '1']);
   assert.deepEqual(tokens['token-user'], Buffer.from([1, 2, 3]));
+});
+
+
+test('PostgreSQL auth store restores app-state sync key bytes and retained key versions', async () => {
+  const pool = createFakePool();
+  const { state } = await useSupabaseAuthState(pool, '/missing-test-auth-folder');
+
+  const currentKeyBytes = Buffer.from(Array.from({ length: 32 }, (_, index) => index + 1));
+  const previousKeyBytes = Buffer.from(Array.from({ length: 32 }, (_, index) => 255 - index));
+  const currentKey = proto.Message.AppStateSyncKeyData.fromObject({
+    keyData: currentKeyBytes,
+    timestamp: 1798812986000
+  });
+  const previousKey = proto.Message.AppStateSyncKeyData.fromObject({
+    keyData: previousKeyBytes,
+    timestamp: 1798812985000
+  });
+
+  await state.keys.set({
+    'app-state-sync-key': {
+      'AAAAAHES': currentKey,
+      'AAAAAHES.1': previousKey
+    }
+  });
+
+  const restored = await state.keys.get('app-state-sync-key', ['AAAAAHES', 'AAAAAHES.1']);
+
+  assert.notEqual(typeof restored['AAAAAHES'].keyData, 'string');
+  assert.notEqual(typeof restored['AAAAAHES.1'].keyData, 'string');
+  assert.deepEqual(Buffer.from(restored['AAAAAHES'].keyData), currentKeyBytes);
+  assert.deepEqual(Buffer.from(restored['AAAAAHES.1'].keyData), previousKeyBytes);
 });

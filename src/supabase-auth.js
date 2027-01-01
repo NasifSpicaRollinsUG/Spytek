@@ -128,7 +128,7 @@ export async function useSupabaseAuthState(pool, folder = './auth_info') {
           ? null
           : JSON.parse(JSON.stringify(stored), BufferJSON.reviver);
         if (type === 'app-state-sync-key' && value) {
-          value = proto.Message.AppStateSyncKeyData.create(value);
+          value = proto.Message.AppStateSyncKeyData.fromObject(value);
         }
         data[id] = value;
       }
