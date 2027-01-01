@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyHistoricalArchiveRequest, shouldSearchCloudArchive } from './archive-lookup-policy.js';
+import { buildHistoricalArchiveFallback, classifyHistoricalArchiveRequest, shouldSearchCloudArchive } from './archive-lookup-policy.js';
 
 test('historical references trigger archive lookup', () => {
   for (const text of ['Do you remember what I told you?', 'What did we discuss yesterday?', 'You said something earlier', 'Where did we leave off?']) assert.equal(shouldSearchCloudArchive(text), true, text);
@@ -47,4 +47,21 @@ test('explicit yesterday requests retain a Kampala-local date range', () => {
   assert.equal(lastWeek.mode, 'relevance');
   assert.ok(lastWeek.from);
   assert.ok(lastWeek.to);
+});
+
+test('historical fallback can answer a favourite-wrestler question from adjacent archived turns', () => {
+  const archive = [
+    '[1 Jan 2027, 20:28:00; original ISO: 2027-01-01T17:28:00.000Z] Spi_tech: Who is your favorite wrestler?',
+    '[1 Jan 2027, 20:29:00; original ISO: 2027-01-01T17:29:00.000Z] Nasif: Seth Rollins',
+    '[1 Jan 2027, 20:30:00; original ISO: 2027-01-01T17:30:00.000Z] Spi_tech: He is elite in the ring.'
+  ].join('\\n');
+  assert.equal(
+    buildHistoricalArchiveFallback('What did I tell you my favorite wrestler?', archive),
+    'You told me Seth Rollins is your favourite wrestler.'
+  );
+});
+
+test('historical fallback refuses to invent an answer when the archive has no question-answer pair', () => {
+  const archive = '[1 Jan 2027, 20:28:00] Spi_tech: That is an interesting topic.';
+  assert.equal(buildHistoricalArchiveFallback('What did I tell you my favorite wrestler?', archive), null);
 });
