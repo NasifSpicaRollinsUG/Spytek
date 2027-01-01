@@ -33,7 +33,7 @@ test('profile display uses real newlines and includes all useful memory categori
   const { formatHumanMirrorUserProfile, createEmptyHumanMirrorState } = await import('./human-mirror-state.js');
   const state = createEmptyHumanMirrorState();
   state.observations = [{ category: 'interest', value: 'enjoys wrestling', evidence: 'explicit', confidence: 0.96, updatedAt: Date.now() }];
-  state.reasoningStances = [{ topic: 'topic', stance: 'position', evidenceBasis: 'evidence', confidence: 0.8, updatedAt: Date.now() }];
+  state.reasoningStances = [{ topic: 'topic', stance: 'position', evidenceBasis: 'evidence', sourceType: 'reasoned', confidence: 0.8, updatedAt: Date.now() }];
   state.openThreads = ['Finish project'];
   const profile = formatHumanMirrorUserProfile(state);
   assert.match(profile, /\n/);
