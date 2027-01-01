@@ -654,10 +654,23 @@ export async function handleOwnerCommand(sock, chat, commandText, prefix = '!') 
       return true;
     }
     if (mode === 'preview') {
-      const preview = await previewStatusPost();
-      await send(sock, chat, preview
-        ? 'Status preview (not published):\n\n' + preview
-        : 'Abbie chose not to publish a Status right now. No post was sent.');
+      try {
+        const preview = await previewStatusPost();
+        if (!preview) {
+          await send(sock, chat, 'Abbie chose not to publish a Status right now. No post was sent.');
+        } else if (preview.action === 'status_image' && preview.image) {
+          await sock.sendMessage(chat, {
+            image: preview.image,
+            mimetype: 'image/png',
+            caption: 'Status preview (not published):\n\n' + preview.text
+          });
+        } else {
+          await send(sock, chat, 'Status preview (not published):\n\n' + preview.text);
+        }
+      } catch (error) {
+        console.warn('Owner Status preview failed:', error?.message || error);
+        await send(sock, chat, 'I could not generate the Status preview image right now. No Status was published.');
+      }
       return true;
     }
     if (mode === 'now') {

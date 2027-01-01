@@ -73,7 +73,8 @@ test('Status quota is a maximum of two per Kampala calendar day, not a 24-hour t
 
 test('Status format remains a model decision between text, image or skip', () => {
   assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_text', text: 'A considered thought worth sharing today.' })).action, 'status_text');
-  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', prompt: 'A creative abstract visual about curiosity' })).action, 'status_image');
+  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', text: 'A thoughtful caption to accompany this image.', prompt: 'A creative abstract visual about curiosity' })).action, 'status_image');
+  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', prompt: 'A creative abstract visual about curiosity' })), null);
   assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'none' })).action, 'none');
 });
 
