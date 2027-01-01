@@ -321,3 +321,17 @@ export async function downloadMineArchiveMedia(sock, message) {
     bytes
   };
 }
+
+/** Download an incoming photo unchanged for owner-approved identity registration. */
+export async function downloadIncomingPhoto(sock, message) {
+  const content = unwrap(message);
+  if (!content.imageMessage) throw new Error('Attach a photo to register it.');
+  const meta = content.imageMessage;
+  const mimeType = String(meta.mimetype || 'image/jpeg').split(';')[0].toLowerCase();
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
+    throw new Error('Only JPEG, PNG and WebP photos are supported.');
+  }
+  if (Number(meta.fileLength || 0) > MAX_IMAGE_BYTES) throw new Error('That photo exceeds the 6 MB limit.');
+  const bytes = await download(sock, message, MAX_IMAGE_BYTES);
+  return { bytes, mimeType };
+}
