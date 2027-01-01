@@ -67,9 +67,15 @@ async function getPersistentStore() {
         success_count integer NOT NULL DEFAULT 0,
         failure_count integer NOT NULL DEFAULT 0,
         prompt_characters bigint NOT NULL DEFAULT 0,
+        prompt_tokens bigint NOT NULL DEFAULT 0,
+        completion_tokens bigint NOT NULL DEFAULT 0,
+        total_tokens bigint NOT NULL DEFAULT 0,
         updated_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (usage_day, category, provider)
       )`);
+      await storePool.query('ALTER TABLE public.spi_tech_ai_usage_daily ADD COLUMN IF NOT EXISTS prompt_tokens bigint NOT NULL DEFAULT 0');
+      await storePool.query('ALTER TABLE public.spi_tech_ai_usage_daily ADD COLUMN IF NOT EXISTS completion_tokens bigint NOT NULL DEFAULT 0');
+      await storePool.query('ALTER TABLE public.spi_tech_ai_usage_daily ADD COLUMN IF NOT EXISTS total_tokens bigint NOT NULL DEFAULT 0');
       await storePool.query(`CREATE TABLE IF NOT EXISTS public.spi_tech_mine_archive (
         id text PRIMARY KEY,
         conversation_id text NOT NULL,
@@ -912,11 +918,14 @@ export async function reserveAIUsageRequest({ dayKey, category = 'conversation',
   return allowed ? { allowed: true } : { allowed: false, reason: 'background_daily_budget_exhausted', used: limit, limit };
 }
 
-export async function recordAIUsageOutcome({ dayKey, category = 'conversation', provider, success = false, promptCharacters = 0 } = {}) {
+export async function recordAIUsageOutcome({ dayKey, category = 'conversation', provider, success = false, promptCharacters = 0, promptTokens = 0, completionTokens = 0, totalTokens = 0 } = {}) {
   const day = String(dayKey || new Date().toISOString().slice(0, 10));
   const safeCategory = String(category || 'conversation').slice(0, 40);
   const safeProvider = String(provider || 'unknown').toLowerCase().slice(0, 40);
   const chars = Math.max(0, Math.min(1000000, Math.floor(Number(promptCharacters) || 0)));
+  const prompt = Math.max(0, Math.floor(Number(promptTokens) || 0));
+  const completion = Math.max(0, Math.floor(Number(completionTokens) || 0));
+  const total = Math.max(0, Math.floor(Number(totalTokens) || prompt + completion));
   const pool = await getPersistentStore();
   if (pool) {
     await pool.query(`
@@ -924,9 +933,12 @@ export async function recordAIUsageOutcome({ dayKey, category = 'conversation', 
       SET success_count = success_count + $4,
           failure_count = failure_count + $5,
           prompt_characters = prompt_characters + $6,
+          prompt_tokens = prompt_tokens + $7,
+          completion_tokens = completion_tokens + $8,
+          total_tokens = total_tokens + $9,
           updated_at = now()
       WHERE usage_day = $1::date AND category = $2 AND provider = $3
-    `, [day, safeCategory, safeProvider, success ? 1 : 0, success ? 0 : 1, chars]);
+    `, [day, safeCategory, safeProvider, success ? 1 : 0, success ? 0 : 1, chars, prompt, completion, total]);
     return true;
   }
   await updateBotSettings((current) => {
@@ -935,7 +947,10 @@ export async function recordAIUsageOutcome({ dayKey, category = 'conversation', 
     const row = usage[key] || { requests: 0, success: 0, failure: 0 };
     usage[key] = { ...row, success: Math.max(0, Number(row.success) || 0) + (success ? 1 : 0),
       failure: Math.max(0, Number(row.failure) || 0) + (success ? 0 : 1),
-      promptCharacters: Math.max(0, Number(row.promptCharacters) || 0) + chars };
+      promptCharacters: Math.max(0, Number(row.promptCharacters) || 0) + chars,
+      promptTokens: Math.max(0, Number(row.promptTokens) || 0) + prompt,
+      completionTokens: Math.max(0, Number(row.completionTokens) || 0) + completion,
+      totalTokens: Math.max(0, Number(row.totalTokens) || 0) + total };
     return { ...current, aiUsageLedger: usage };
   });
   return true;
@@ -946,14 +961,14 @@ export async function getAIUsageSummary({ days = 7 } = {}) {
   const pool = await getPersistentStore();
   if (pool) {
     const result = await pool.query(`
-      SELECT usage_day, category, provider, request_count, success_count, failure_count, prompt_characters
+      SELECT usage_day, category, provider, request_count, success_count, failure_count, prompt_characters, prompt_tokens, completion_tokens, total_tokens
       FROM public.spi_tech_ai_usage_daily
       WHERE usage_day >= (CURRENT_DATE - ($1::integer - 1))
       ORDER BY usage_day DESC, category, provider
     `, [span]);
     return result.rows.map((row) => ({ day: String(row.usage_day).slice(0, 10), category: row.category,
       provider: row.provider, requests: Number(row.request_count), success: Number(row.success_count),
-      failure: Number(row.failure_count), promptCharacters: Number(row.prompt_characters) }));
+      failure: Number(row.failure_count), promptCharacters: Number(row.prompt_characters), promptTokens: Number(row.prompt_tokens), completionTokens: Number(row.completion_tokens), totalTokens: Number(row.total_tokens) }));
   }
   const settings = await getBotSettings();
   const entries = Object.entries(settings.aiUsageLedger || {});
@@ -961,7 +976,8 @@ export async function getAIUsageSummary({ days = 7 } = {}) {
     const [day, category, provider] = key.split(':');
     return { day, category, provider, requests: Number(row.requests) || 0,
       success: Number(row.success) || 0, failure: Number(row.failure) || 0,
-      promptCharacters: Number(row.promptCharacters) || 0 };
+      promptCharacters: Number(row.promptCharacters) || 0, promptTokens: Number(row.promptTokens) || 0,
+      completionTokens: Number(row.completionTokens) || 0, totalTokens: Number(row.totalTokens) || 0 };
   }).filter((row) => Date.parse(row.day) >= Date.now() - span * 86400000);
 }
 
