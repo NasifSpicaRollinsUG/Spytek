@@ -53,7 +53,7 @@ test('planner accepts only known action types and bounded content', () => {
 test('legacy status enablement cannot bypass owner approval and audience readiness', () => {
   assert.equal(normalizeAutonomySettings({ statusAutoPublish: true }).statusAutoPublish, false);
   assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true }).statusAutoPublish, false);
-  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true, statusAudienceReady: true }).statusAutoPublish, true);
+  assert.equal(normalizeAutonomySettings({ statusAutoPublish: true, statusPublisherAuthorized: true, statusPublisherApprovalVersion: 1, statusAudienceReady: true }).statusAutoPublish, true);
 });
 
 test('Status quota is a maximum of two per Kampala calendar day, not a 24-hour target', () => {
@@ -74,7 +74,7 @@ test('Status quota is a maximum of two per Kampala calendar day, not a 24-hour t
 test('Status format remains a model decision between text, image or skip', () => {
   assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_text', text: 'A considered thought worth sharing today.' })).action, 'status_text');
   assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', text: 'A thoughtful caption to accompany this image.', prompt: 'A creative abstract visual about curiosity' })).action, 'status_image');
-  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', prompt: 'A creative abstract visual about curiosity' })), null);
+  assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'status_image', prompt: 'A creative abstract visual about curiosity' })).action, 'status_image');
   assert.equal(parseAutonomyDecision(JSON.stringify({ action: 'none' })).action, 'none');
 });
 

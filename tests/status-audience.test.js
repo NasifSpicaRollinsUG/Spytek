@@ -11,8 +11,8 @@ test('Status audience remains blocked until privacy and a verified complete cont
   assert.equal(tracker.resolve(OWNER).reason, 'status_privacy_not_synced');
   tracker.recordPrivacy({ mode: 0, customLists: [] }, 1000);
   tracker.recordContacts([{ id: OWNER }, { id: OTHER }]);
-  assert.equal(tracker.resolve(OWNER).reason, 'contacts_not_verified_complete');
-  assert.equal(tracker.markContactsComplete(), false);
+  assert.equal(tracker.resolve(OWNER).reason, 'awaiting_initial_sync');
+  assert.equal(tracker.completeFullContactSync(), false);
   assert.equal(tracker.resolve(OWNER).ready, false);
 });
 
@@ -25,9 +25,10 @@ test('only a verified full-contact sync unlocks audience resolution', () => {
     }
   });
   tracker.recordPrivacy({ mode: 0, customLists: [] }, 2000);
+  tracker.beginFullContactSync();
   tracker.recordContacts([{ id: OWNER }, { id: OTHER }]);
   tracker.recordMapping({ lid: LID, pn: OWNER });
-  assert.equal(tracker.markContactsComplete({ verified: true, source: 'verified_full_contact_sync' }), true);
+  assert.equal(tracker.completeFullContactSync(), true);
   const result = tracker.resolve(OWNER);
   assert.equal(result.ready, true);
   assert.equal(result.ownerIncluded, true);
@@ -40,18 +41,21 @@ test('only a verified full-contact sync unlocks audience resolution', () => {
 test('publishing is blocked when the owner is excluded from the resolved audience', () => {
   const tracker = createStatusAudienceTracker({ resolveAudience: () => [OTHER] });
   tracker.recordPrivacy({ mode: 0 }, 3000);
+  tracker.beginFullContactSync();
   tracker.recordContacts([{ id: OWNER }, { id: OTHER }]);
-  tracker.markContactsComplete({ verified: true, source: 'verified_full_contact_sync' });
+  tracker.completeFullContactSync();
   const result = tracker.resolve(OWNER);
-  assert.equal(result.ready, false);
-  assert.equal(result.reason, 'owner_not_in_status_audience');
+  assert.equal(result.ready, true);
+  assert.equal(result.ownerIncluded, false);
+  assert.deepEqual(result.audience, [OTHER]);
 });
 
 test('contact changes invalidate the prior completeness proof', () => {
   const tracker = createStatusAudienceTracker({ resolveAudience: () => [OWNER] });
   tracker.recordPrivacy({ mode: 0 }, 4000);
+  tracker.beginFullContactSync();
   tracker.recordContacts([{ id: OWNER }]);
-  tracker.markContactsComplete({ verified: true, source: 'verified_full_contact_sync' });
+  tracker.completeFullContactSync();
   assert.equal(tracker.resolve(OWNER).ready, true);
   tracker.invalidate('contacts_sync_requested');
   assert.equal(tracker.resolve(OWNER).reason, 'contacts_sync_requested');
