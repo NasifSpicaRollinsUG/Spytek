@@ -107,11 +107,20 @@ Update only from strong evidence in this conversation. Durable observations requ
 const recentContext = new Map();
 const groupCooldowns = new Map();
 const providerCooldowns = new Map();
+let selectedAIProviderMode = 'auto';
 const DEFAULT_PROVIDER_COOLDOWN_MS = 30000;
 
-// A single production-wide policy prevents legacy per-user settings from disabling failover.
+// The owner can temporarily select one provider for controlled live testing.
+// Automatic mode remains the production default and preserves the full fallback chain.
 export function getAIProviderMode() {
-  return 'auto';
+  return selectedAIProviderMode;
+}
+
+export function setAIProviderMode(mode) {
+  const normalized = String(mode || '').trim().toLowerCase();
+  if (!['auto', 'groq', 'gemini', 'cloudflare'].includes(normalized)) return false;
+  selectedAIProviderMode = normalized;
+  return true;
 }
 
 function isProviderCoolingDown(provider) {
@@ -804,8 +813,18 @@ async function requestOpenAICompatible({ provider, apiKey, model, endpoint, payl
 }
 
 export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens = 1000, temperature = 0.3, jsonMode = false, promptBudget = 'standard', returnMetadata = false }) {
-  // Groq primary; Gemini automatic fallback. Ignore legacy persisted provider overrides.
-  const mode = getAIProviderMode();
+  // Only the new Cloudflare test selection is restored from persisted settings;
+  // older provider overrides remain ignored so normal production routing stays automatic.
+  let savedMode = 'auto';
+  if (selectedAIProviderMode === 'auto') {
+    try {
+      const settings = await getBotSettings();
+      if (settings?.aiMode === 'cloudflare') savedMode = 'cloudflare';
+    } catch (error) {
+      console.warn('Spi_tech AI mode lookup failed; using automatic provider routing:', error.message);
+    }
+  }
+  const mode = selectedAIProviderMode === 'auto' ? savedMode : getAIProviderMode();
   const payload = {
     systemInstruction: { parts: [{ text: String(systemPrompt || '').slice(0, 10000) }] },
     contents: [{ role: 'user', parts: [{ text: String(userPrompt || '').slice(0, 60000) }] }],
@@ -816,7 +835,7 @@ export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens
     }
   };
 
-  if (mode !== 'gemini' && process.env.GROQ_API_KEY) {
+  if (mode !== 'gemini' && mode !== 'cloudflare' && process.env.GROQ_API_KEY) {
     const answer = await requestOpenAICompatible({
       provider: 'Groq',
       apiKey: process.env.GROQ_API_KEY,
@@ -859,7 +878,7 @@ export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens
     }
   }
 
-  if (mode !== 'groq' && process.env.GEMINI_API_KEY && !isProviderCoolingDown('gemini')) {
+  if (mode !== 'groq' && mode !== 'cloudflare' && process.env.GEMINI_API_KEY && !isProviderCoolingDown('gemini')) {
     const configuredModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
     const model = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'].includes(configuredModel) ? 'gemini-3.8-flash' : configuredModel;
     const geminiAnswer = await requestGeminiWithFallback(model, process.env.GEMINI_API_KEY, payload, { promptBudget, attempts: 1 });
@@ -882,7 +901,7 @@ export async function generateAIText({ systemPrompt, userPrompt, maxOutputTokens
   // Cloudflare Workers AI is an additional final fallback. Keep it after the
   // existing Groq -> Gemini -> OpenRouter chain and use a dedicated text token
   // so the existing Cloudflare image-generation credentials remain untouched.
-  if (mode === 'auto' && process.env.CLOUDFLARE_TEXT_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID) {
+  if ((mode === 'auto' || mode === 'cloudflare') && process.env.CLOUDFLARE_TEXT_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID) {
     const accountId = process.env.CLOUDFLARE_ACCOUNT_ID.trim();
     const answer = await requestOpenAICompatible({
       provider: 'Cloudflare',

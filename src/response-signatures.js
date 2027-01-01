@@ -1,6 +1,7 @@
 const RESPONSE_SIGNATURES = Object.freeze({
   groq: '..',
   gemini: '...',
+  cloudflare: '....',
   selfResearch: '....'
 });
 
