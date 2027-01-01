@@ -53,7 +53,7 @@ Privacy rules:
 - Do not reproduce the transcript in the output.
 `;
 
-export function shouldExtractHumanMirrorMemory({ latestMessage = '', transcript = [] } = {}) {
+export function shouldExtractHumanMirrorMemory({ latestMessage = '', transcript = [], relevantHistory = '' } = {}) {
   const latest = String(latestMessage || '').trim();
   if (!latest || latest.length > 1200) return false;
   // A question asking Abbie to recall something is not a new personal fact.
@@ -62,8 +62,11 @@ export function shouldExtractHumanMirrorMemory({ latestMessage = '', transcript 
   if (explicitSelfStatement.test(latest)) return true;
   const previousAssistantQuestion = [...(Array.isArray(transcript) ? transcript : [])].reverse()
     .find((entry) => entry?.role === 'assistant' && /[?]\s*$/.test(String(entry?.text || '').trim()));
-  if (!previousAssistantQuestion) return false;
-  const question = String(previousAssistantQuestion.text || '');
+  const archivedQuestion = String(relevantHistory || '').split('\\n').reverse()
+    .map((line) => line.match(/\\]\\s+Spi_tech:\\s+(.+\\?)\\s*$/i)?.[1] || '')
+    .find(Boolean);
+  const question = String(previousAssistantQuestion?.text || archivedQuestion || '');
+  if (!question) return false;
   const personalQuestion = /\b(?:favorite|favourite|prefer|enjoy|like|interest|hobby|goal|plan|work|study|music|artist|singer|wrestler|team|sport|colour|color|food|place|style)\b/i.test(question);
   return personalQuestion && latest.split(/\s+/).length <= 10 && !/[?]$/.test(latest);
 }
