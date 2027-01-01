@@ -1812,7 +1812,8 @@ export async function thinkPrivate(chatId, userText, { isOwner = false, persona 
           userPrompt: buildHumanMirrorExtractionInput({
             latestMessage: text,
             transcript: turn.transcript,
-            existingProfile: humanMirrorContext
+            existingProfile: humanMirrorContext,
+            relevantHistory: fastMemoryContext
           }),
           maxOutputTokens: 500,
           temperature: 0.1,
