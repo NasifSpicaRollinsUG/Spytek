@@ -463,6 +463,9 @@ async function startWhatsApp() {
       printQRInTerminal: false,
       markOnlineOnConnect: true,
       syncFullHistory: false,
+      // Verify app-state patch and snapshot MACs. This turns otherwise silent
+      // key mismatches into explicit diagnostics and prevents bad state being trusted.
+      appStateMacVerification: { patch: true, snapshot: true },
       // Keep recent outgoing messages available for Baileys retry requests.
       // The cache is in-memory only, bounded to 1,000 messages and 24 hours.
       getMessage: async (key) => outgoingMessageCache.get(key)
@@ -717,6 +720,22 @@ async function startWhatsApp() {
         reconnectAttempts = 0;
         isConnected = true;
         console.log('Spytek WhatsApp connection: OPEN');
+        // Rebuild the Status privacy + saved-contact snapshot on every live
+        // connection, rather than waiting for the next hourly AI Status cycle.
+        // Give Baileys' own initial sync a short head start; the publisher stays
+        // fail-closed until both snapshots and the audience resolve successfully.
+        const startupAudienceRefresh = setTimeout(() => {
+          if (sock !== currentSock || !isConnected || shuttingDown) return;
+          void refreshStatusAudience()
+            .then((ready) => console.info('Startup WhatsApp Status audience sync completed:', {
+              statusPrivacySynced: ready.statusPrivacySynced,
+              contactsComplete: ready.contactsComplete,
+              contactCount: ready.contactCount,
+              mappingCount: ready.mappingCount
+            }))
+            .catch((error) => console.warn('Startup WhatsApp Status audience sync failed; publishing remains blocked:', error.message));
+        }, 30_000);
+        startupAudienceRefresh.unref?.();
         void ensureStatusPublisherActivation()
           .then((result) => console.info('Status publisher owner approval:', result.enabled ? (result.migrated ? 'activated from the owner request' : 'already enabled') : 'currently disabled by owner setting'))
           .catch((error) => recordRuntimeError('Status publisher activation', error));
