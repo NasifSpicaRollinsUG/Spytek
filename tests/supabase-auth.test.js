@@ -7,6 +7,14 @@ function createPool() {
   const pool = {
     async query(sql, params = []) {
       if (sql.startsWith('SELECT id FROM')) return { rows: [] };
+      if (sql.startsWith('SELECT id, value') && sql.includes('ANY($1::text[])')) {
+        const requestedIds = new Set(params[0] || []);
+        return {
+          rows: [...rows.entries()]
+            .filter(([id]) => requestedIds.has(id))
+            .map(([id, value]) => ({ id, value }))
+        };
+      }
       if (sql.startsWith('SELECT value')) {
         const row = rows.get(params[0]);
         return { rows: row ? [{ value: row }] : [] };
