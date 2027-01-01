@@ -319,13 +319,17 @@ async function runGroupAutonomy(sock, now) {
       }
     });
     evaluations += 1;
-    // Record every completed evaluation, including action=none. Otherwise quiet
-    // groups consume another model request on every six-hour autonomy cycle.
-    await recordGroupEvaluation(groupId, now);
-    if (!decision || decision.action === 'none' || !decision.action.startsWith('group_')) continue;
+    // Cache deliberate no-action decisions. Provider/parse failures are not
+    // cached, and actionable decisions are cached only after successful delivery.
+    if (decision?.action === 'none') {
+      await recordGroupEvaluation(groupId, now);
+      continue;
+    }
+    if (!decision || !decision.action.startsWith('group_')) continue;
 
     const content = await createMedia(decision);
     await sock.sendMessage(groupId, content);
+    await recordGroupEvaluation(groupId, now);
     await recordAudit(auditEntry(decision.action, 'accepted_by_whatsapp', {
       scope: 'group',
       groupName: String(groupInfo.subject || 'WhatsApp group').slice(0, 100)
