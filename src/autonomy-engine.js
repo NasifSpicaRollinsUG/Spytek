@@ -4,6 +4,7 @@ import { getGroupActivityOverview } from './group-intelligence.js';
 import { requestCloudflareImage } from './image-generation.js';
 import { createVoiceNote } from './voice.js';
 import { getStatusCalendarContext } from './status-calendar.js';
+import { getAbbiePhotoForSelfPost } from './abbie-photo-library.js';
 
 const CYCLE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const STATUS_CYCLE_INTERVAL_MS = 60 * 60 * 1000;
@@ -171,8 +172,24 @@ async function generateDecision({ scope, groupName = '', summary = null, now = D
   return parseAutonomyDecision(response);
 }
 
+function isAbbieSelfPost(decision) {
+  const text = String(decision.text || '').toLowerCase();
+  const prompt = String(decision.prompt || '').toLowerCase();
+  return /\\b(abbie|about me|about myself|myself|my story|who i am|this is me|i am|i'm|my life|my journey)\\b/.test(text)
+    || /\\b(portrait of abbie|abbie herself|abbie in the image|photo of abbie)\\b/.test(prompt);
+}
+
 async function createMedia(decision) {
   if (decision.action.endsWith('_image')) {
+    if (decision.action === 'status_image' && isAbbieSelfPost(decision)) {
+      const approvedPhoto = await getAbbiePhotoForSelfPost();
+      if (!approvedPhoto) throw new Error('Abbie self-post skipped: no approved original photo is registered.');
+      return {
+        image: approvedPhoto.bytes,
+        mimetype: approvedPhoto.mimeType,
+        caption: decision.text || undefined
+      };
+    }
     return {
       image: await requestCloudflareImage({ prompt: decision.prompt }),
       mimetype: 'image/png',
