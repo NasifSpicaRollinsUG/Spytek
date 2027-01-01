@@ -120,6 +120,6 @@ test('accepts clean as an AI Core clear mode alias', () => {
 
 test('routes Status publisher commands after normalizing WhatsApp formatting', () => {
   assert.deepEqual(parseOwnerCommand('autostatus now'), { action: 'autostatus', args: ['now'] });
-  assert.deepEqual(parseOwnerCommand('autostatus\\u200b settings'), { action: 'autostatus', args: ['settings'] });
-  assert.deepEqual(parseOwnerCommand('autostatus\\u00a0history'), { action: 'autostatus', args: ['history'] });
+  assert.deepEqual(parseOwnerCommand('autostatus​ settings'), { action: 'autostatus', args: ['settings'] });
+  assert.deepEqual(parseOwnerCommand('autostatus history'), { action: 'autostatus', args: ['history'] });
 });
