@@ -4,8 +4,9 @@ import { getCommandGuide } from '../src/command-guide.js';
 
 test('default guide explains how to find topics', () => {
   const pages = getCommandGuide();
-  assert.equal(pages.length, 1);
-  assert.match(pages[0], /!guide groups/);
+  assert.equal(pages.length, 7);
+  assert.ok(pages.some((page) => page.includes('!guide groups')));
+  assert.ok(pages.some((page) => page.includes('!guide moderation')));
 });
 
 test('each guide topic returns its own useful section', () => {
