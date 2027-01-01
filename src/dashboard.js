@@ -85,8 +85,8 @@ async function api(path,options){
 }
 function metric(label,value){const card=document.createElement("div");card.className="metric";const name=document.createElement("span");name.className="muted";name.textContent=label;const strong=document.createElement("strong");strong.textContent=String(value);card.append(name,strong);return card;}
 function formatBytes(value){const bytes=Math.max(0,Number(value)||0);if(bytes<1024)return bytes+" B";const units=["KB","MB","GB","TB"];let amount=bytes/1024,index=0;while(amount>=1024&&index<units.length-1){amount/=1024;index++;}return amount.toFixed(2)+" "+units[index];}
-function renderAIUsage(rows){
- const root=byId("aiUsageMetrics");const body=byId("aiUsageRows");
+function renderAIUsage(data){
+ const rows=Array.isArray(data)?data:(data?.rows||[]);const root=byId("aiUsageMetrics");const body=byId("aiUsageRows");
  const background=(rows||[]).filter(row=>row.category==="background_total"&&row.provider==="all");
  const conversations=(rows||[]).filter(row=>row.category==="conversation"&&row.provider!=="all");
  const bgCount=background.reduce((sum,row)=>sum+(Number(row.requests)||0),0);
