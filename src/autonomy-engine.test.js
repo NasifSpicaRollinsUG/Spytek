@@ -150,5 +150,5 @@ test('photo-only Status can be published without a caption', () => {
     caption: ''
   });
   assert.equal(content.caption, undefined);
-  assert.equal(content.image.length, 3);
+  assert.equal(content.image.length, 4);
 });
