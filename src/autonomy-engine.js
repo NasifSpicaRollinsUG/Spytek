@@ -5,6 +5,7 @@ import { requestCloudflareImage } from './image-generation.js';
 import { createVoiceNote } from './voice.js';
 import { getStatusCalendarContext } from './status-calendar.js';
 import { getAbbiePhotoForSelfPost } from './abbie-photo-library.js';
+import { withAIUsageCategory } from './ai-usage.js';
 
 const CYCLE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const STATUS_CYCLE_INTERVAL_MS = 60 * 60 * 1000;
@@ -308,7 +309,7 @@ async function runGroupAutonomy(sock, now) {
     const messageCount = Number(summary?.messages) || 0;
     if (messageCount <= 0) continue;
 
-    const decision = await generateDecision({
+    const decision = await withAIUsageCategory('background_group_autonomy', () => generateDecision({
       scope: 'group',
       groupName: String(groupInfo.subject || 'WhatsApp group').slice(0, 100),
       summary: {
@@ -317,7 +318,7 @@ async function runGroupAutonomy(sock, now) {
         activeMembers: Number(summary?.activeMembers) || 0,
         currentMembers: Number(summary?.totalMembers) || 0
       }
-    });
+    }));
     evaluations += 1;
     // Cache deliberate no-action decisions. Provider/parse failures are not
     // cached, and actionable decisions are cached only after successful delivery.
@@ -382,7 +383,7 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
 
     // Draft first, then refresh recipients immediately before publication. This
     // prevents time spent waiting for AI from making the audience snapshot stale.
-    const decision = await generateDecision({ scope: 'status', now });
+    const decision = await withAIUsageCategory('background_status', () => generateDecision({ scope: 'status', now }));
     if (!decision || decision.action === 'none') {
       await recordAudit(auditEntry('status_cycle', 'no_post_selected', { scope: 'status' }));
       return false;
