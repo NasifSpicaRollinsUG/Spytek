@@ -12,7 +12,7 @@ or
 
 Extract only information supported by the supplied current conversation:
 When the latest user message is a short answer to Abbie's previous personal question, use that question to interpret the answer. Example: Abbie asks 'Who is your favourite wrestler?' and the user replies 'Seth Rollins' — save 'favourite wrestler: Seth Rollins' as an explicit interest/preference. Do not infer facts from unrelated short replies.
-- Durable preferences, interests, communication preferences, boundaries,
+- Explicit durable preferences and named favourites (for example, a favourite wrestler, team, artist, song, sport or food), interests, communication preferences, boundaries,
   corrections and explicit goals.
 - Repeated patterns only when there is enough evidence; otherwise use a
   tentative hypothesis with confidence 0.35 to below 0.75.
