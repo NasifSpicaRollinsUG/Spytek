@@ -44,7 +44,7 @@ Privacy rules:
 - Do not reproduce the transcript in the output.
 `;
 
-export function buildHumanMirrorExtractionInput({ latestMessage = '', transcript = [], existingProfile = '' } = {}) {
+export function buildHumanMirrorExtractionInput({ latestMessage = '', transcript = [], existingProfile = '', relevantHistory = '' } = {}) {
   const messages = (Array.isArray(transcript) ? transcript : []).slice(-12).map((entry) => ({
     role: String(entry?.role || 'unknown').slice(0, 20),
     text: String(entry?.text || '').slice(0, 1200)
@@ -53,7 +53,8 @@ export function buildHumanMirrorExtractionInput({ latestMessage = '', transcript
     task: 'Extract only justified private personalization updates. Do not answer the user.',
     latestMessage: String(latestMessage || '').slice(0, 1600),
     recentTranscript: messages,
-    existingProfile: String(existingProfile || '').slice(0, 2400)
+    existingProfile: String(existingProfile || '').slice(0, 1800),
+    relevantHistory: String(relevantHistory || '').slice(0, 1800)
   };
   let serialized = JSON.stringify(payload);
   if (serialized.length > MAX_TRANSCRIPT_CHARS) {
