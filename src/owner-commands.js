@@ -662,10 +662,10 @@ export async function handleOwnerCommand(sock, chat, commandText, prefix = '!') 
           await sock.sendMessage(chat, {
             image: preview.image,
             mimetype: 'image/png',
-            caption: 'Status preview (not published):\\n\\n' + preview.text
+            caption: 'Status preview (not published):\n\n' + preview.text
           });
         } else {
-          await send(sock, chat, 'Status preview (not published):\\n\\n' + preview.text);
+          await send(sock, chat, 'Status preview (not published):\n\n' + preview.text);
         }
       } catch (error) {
         console.warn('Owner Status preview failed:', error?.message || error);
