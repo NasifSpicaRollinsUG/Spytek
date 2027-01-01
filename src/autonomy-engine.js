@@ -175,8 +175,8 @@ async function generateDecision({ scope, groupName = '', summary = null, now = D
 function isAbbieSelfPost(decision) {
   const text = String(decision.text || '').toLowerCase();
   const prompt = String(decision.prompt || '').toLowerCase();
-  return /\\b(abbie|about me|about myself|myself|my story|who i am|this is me|i am|i'm|my life|my journey)\\b/.test(text)
-    || /\\b(portrait of abbie|abbie herself|abbie in the image|photo of abbie)\\b/.test(prompt);
+  return /\b(abbie|about me|about myself|myself|my story|who i am|this is me|i am|i'm|my life|my journey)\b/.test(text)
+    || /\b(portrait of abbie|abbie herself|abbie in the image|photo of abbie)\b/.test(prompt);
 }
 
 async function createMedia(decision) {
