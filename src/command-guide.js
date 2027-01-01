@@ -1,6 +1,6 @@
 const pages = {
   start: `SPI_TECH COMMAND GUIDE
-Use !guide <topic> for details:\n!guide groups — everyday group commands.\n!guide moderation — rule decisions and enforcement.\n!guide owner — owner-only controls.\n!guide learning — Abbie teaching and profile.\n!guide vault — private vault.\n!guide phone — paired Android commands.
+Use !guide to see the complete command directory, or !guide <topic> for a focused section:\n!guide groups — everyday group commands.\n!guide moderation — rule decisions and enforcement.\n!guide owner — owner-only controls.\n!guide learning — Abbie teaching and profile.\n!guide vault — private vault.\n!guide phone — paired Android commands.
 
 WHERE TO SEND COMMANDS
 • Group commands: send them inside the WhatsApp group.
@@ -162,7 +162,7 @@ NATURAL-LANGUAGE FEATURES
 Chat normally, mention/reply to Abbie, ask for a voice note explicitly, or request image generation/editing in plain language when that capability is configured and available.`
 };
 
-export function getCommandGuide(topic = 'start', prefix = '!') {
+export function getCommandGuide(topic = 'all', prefix = '!') {
   const key = String(topic || 'start').toLowerCase();
   const sections = key === 'all' ? Object.keys(pages) : [key];
   if (sections.some((name) => !pages[name])) {
