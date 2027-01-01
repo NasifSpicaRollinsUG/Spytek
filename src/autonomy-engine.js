@@ -97,13 +97,33 @@ export function buildStatusSendOptions(resolution = {}) {
   };
 }
 
+export function buildStatusImageContent(media = {}) {
+  const rawImage = media.image;
+  const image = Buffer.isBuffer(rawImage)
+    ? rawImage
+    : (rawImage instanceof Uint8Array ? Buffer.from(rawImage) : null);
+  if (!image || image.length === 0) {
+    throw new Error('Status image is missing or empty; refusing to publish a text-only Status.');
+  }
+  const mimetype = String(media.mimetype || '').trim().toLowerCase();
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimetype)) {
+    throw new Error('Status image has an unsupported or missing MIME type.');
+  }
+  const caption = typeof media.caption === 'string' ? media.caption.trim().slice(0, 160) : '';
+  return {
+    image,
+    mimetype,
+    ...(caption ? { caption } : {})
+  };
+}
+
 export function parseAutonomyDecision(value) {
   const raw = String(value || '').trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, '');
   let parsed;
   try { parsed = JSON.parse(raw); } catch { return null; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const action = String(parsed.action || 'none').toLowerCase();
-  if (!['none', 'group_text', 'group_image', 'group_audio', 'status_text', 'status_image'].includes(action)) return null;
+  if (!['none', 'group_text', 'group_image', 'group_audio', 'status_image'].includes(action)) return null;
   const text = typeof parsed.text === 'string' ? parsed.text.trim().slice(0, action === 'status_image' ? 160 : 1200) : '';
   const prompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim().slice(0, 800) : '';
   if (action !== 'none' && action.endsWith('_text') && (text.length < 12 || text.length > 1200)) return null;
@@ -158,7 +178,7 @@ async function generateDecision({ scope, groupName = '', summary = null, now = D
     'A maximum of two Status posts may be published per Kampala calendar day. This is a ceiling, never a posting target. Zero or one post is completely acceptable.',
     'For image actions, provide a visual prompt only for the image itself; keep all wording in the separate text/caption field. Do not include unsupported factual claims, visible lettering, captions, logos or watermarks in generated images.',
     'Never publish unless the owner has explicitly authorised the publisher and the exact current WhatsApp Status audience has been resolved from synced privacy settings. Never derive viewers from group membership.',
-    'Return exactly one JSON object: {"action":"none|group_text|group_image|group_audio|status_text|status_image","text":"...","prompt":"..."}.'
+    'Return exactly one JSON object: {"action":"none|group_text|group_image|group_audio|status_image","text":"...","prompt":"..."}.'
   ].join('\n');
   const userPrompt = JSON.stringify({
     task: 'Decide whether Spi_tech should make one autonomous contribution now.',
@@ -312,30 +332,30 @@ async function runStatusAutonomy(sock, now = Date.now(), publisherContext = {}) 
       await recordAudit(auditEntry('status_cycle', 'no_post_selected', { scope: 'status' }));
       return false;
     }
-    if (!['status_text', 'status_image'].includes(decision.action)) {
-      await recordAudit(auditEntry('status_cycle', 'unsupported_status_format', {
+    // Last-line policy gate: Status publication is photo-only. Even if a
+    // malformed/custom decision bypasses the parser, never send plain text.
+    if (decision.action !== 'status_image') {
+      await recordAudit(auditEntry('status_cycle', 'non_image_status_rejected', {
         scope: 'status',
-        requestedFormat: decision.action
+        requestedFormat: String(decision.action || 'unknown')
       }));
       return false;
     }
 
-    // Generate image media before reserving a daily publishing slot. A provider
-    // failure cannot consume quota or silently fall back to a text-only post.
-    let statusContent = { text: decision.text };
-    if (decision.action === 'status_image') {
-      try {
-        const image = await requestCloudflareImage({ prompt: decision.prompt });
-        statusContent = { image, mimetype: 'image/png', ...(decision.text ? { caption: decision.text } : {}) };
-      } catch (error) {
-        await recordAudit(auditEntry('status_image', 'image_generation_failed', {
-          scope: 'status',
-          provider: 'cloudflare_workers_ai',
-          error: String(error?.message || error).slice(0, 180)
-        }));
-        await scheduleStatusRetry(now);
-        return false;
-      }
+    // Build the same media used by other image actions. This preserves Abbie's
+    // approved original photo for self-posts and keeps any caption separate.
+    // Validate the bytes and MIME type before reserving a daily publishing slot.
+    let statusContent;
+    try {
+      statusContent = buildStatusImageContent(await createMedia(decision));
+    } catch (error) {
+      await recordAudit(auditEntry('status_image', 'image_media_unavailable', {
+        scope: 'status',
+        provider: isAbbieSelfPost(decision) ? 'approved_photo_library' : 'cloudflare_workers_ai',
+        error: String(error?.message || error).slice(0, 180)
+      }));
+      await scheduleStatusRetry(now);
+      return false;
     }
 
     let diagnostics = typeof tracker.getDiagnostics === 'function' ? tracker.getDiagnostics() : null;
