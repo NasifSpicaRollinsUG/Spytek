@@ -971,6 +971,28 @@ async function handleMessageInternal(sock, message) {
     }
 
 
+    if (isOwner && /^!(?:abbie\\s+)?photo\\s+help$/i.test(privateText)) {
+      await sock.sendMessage(replyJid, { text: [
+        '📸 ABBIE PHOTO LIBRARY — OWNER HELP',
+        '',
+        'Register Abbie’s original master photo:',
+        '• Attach the photo with caption: !abbie photo add master',
+        '  The first master is protected and cannot be replaced by this command.',
+        '',
+        'Add another original photo:',
+        '• Attach it with caption: !abbie photo add gallery',
+        '',
+        'View and manage photos:',
+        '• !abbie photo master — send the exact master photo',
+        '• !abbie photo list — list saved photos and IDs',
+        '• !abbie photo remove ID — remove a gallery photo only',
+        '• !photo help — show this guide',
+        '',
+        'Photos are stored unchanged. The master is checksum-verified before delivery. Never use an edited/generated image as the master if you want Abbie’s true original appearance.'
+      ].join('\\n') });
+      return;
+    }
+
     // Owner-managed, immutable Abbie photo library. Registration requires a
     // photo attached to the explicit command; image bytes are stored unchanged.
     const abbiePhotoCommand = privateText.match(/^!abbie\s+photo\s+(add\s+(master|gallery)|master|list|remove\s+([a-f0-9-]{8,36}))\s*$/i);
