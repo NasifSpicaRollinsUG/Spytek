@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createCloudMemoryRecallTerms, expandCloudMemoryMatches, extractCloudMemoryText,
+  createCloudMemoryRecallTerms, decryptCloudMemoryBytes, encryptCloudMemoryBytes, expandCloudMemoryMatches, extractCloudMemoryText, parseCloudMemoryKey,
   createIncomingMessageArchiveRecord, createOutgoingMessageArchiveRecord, resolveCloudMemoryStorageConfig, getCloudMemoryConfigurationStatus, isCloudMemoryQueueAvailable, getCloudMemoryArchiveLimitBytes, TIGRIS_FREE_TIER
 } from './cloud-memory.js';
 
@@ -121,4 +121,14 @@ test('Tigris recall expands a matched assistant question to its adjacent user an
   assert.deepEqual(expanded.map((record) => record.text), [
     "Who's your favorite wrestler?", 'Seth Rollins', 'He is elite in the ring.'
   ]);
+});
+
+test('legacy STM1 Tigris archive encryption remains readable when the original key is restored', () => {
+  const key = Buffer.alloc(32, 7);
+  const encrypted = encryptCloudMemoryBytes(Buffer.from('legacy conversation'), key);
+  assert.equal(encrypted.subarray(0, 4).toString(), 'STM1');
+  assert.equal(decryptCloudMemoryBytes(encrypted, key).toString(), 'legacy conversation');
+  assert.equal(parseCloudMemoryKey(key.toString('hex')).length, 32);
+  assert.equal(parseCloudMemoryKey(key.toString('base64')).length, 32);
+  assert.throws(() => decryptCloudMemoryBytes(encrypted, null), /original 32-byte CLOUD_MEMORY_ENCRYPTION_KEY/);
 });
