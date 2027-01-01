@@ -1322,45 +1322,6 @@ async function handleMessageInternal(sock, message) {
       }
     }
 
-    const personalizationAction = parsePrivatePersonalizationCommand(privateText);
-    const personalizationScope = deriveHumanMirrorScopeKey({ conversationId: replyJid, scope: 'private', persona: 'abbie' });
-    if (personalizationAction === 'show') {
-      const state = await getHumanMirrorState(personalizationScope).catch((error) => {
-        console.warn('Abbie personalization lookup failed:', error.message);
-        return null;
-      });
-      await sock.sendMessage(replyJid, { text: formatHumanMirrorUserProfile(state) });
-      return;
-    }
-    if (personalizationAction === 'clear') {
-      personalizationResetConfirmations.request(replyJid, remoteJid);
-      await sock.sendMessage(replyJid, { text: 'This clears the saved personalization for this private conversation only. Abbie’s identity and general learning remain unchanged. Reply !personalization confirm within 2 minutes, or !personalization cancel.' });
-      return;
-    }
-    if (personalizationAction === 'confirm') {
-      if (!personalizationResetConfirmations.confirm(replyJid, remoteJid)) {
-        await sock.sendMessage(replyJid, { text: 'There is no pending personalization clear. Send !personalization clear first; nothing has been changed.' });
-        return;
-      }
-      try {
-        const cleared = await clearHumanMirrorState(personalizationScope);
-        await sock.sendMessage(replyJid, {
-          text: cleared
-            ? 'Your saved personalization for this private conversation has been cleared. Abbie’s identity and general learning are unchanged.'
-            : 'I could not confirm a saved personalization record to delete. Nothing else was changed; please try !personalization show and contact the owner if this keeps happening.'
-        });
-      } catch (error) {
-        console.warn('Abbie personalization clear failed:', error.message);
-        await sock.sendMessage(replyJid, { text: 'I could not clear your personalization because the storage operation failed. Nothing else was changed; please try again later.' });
-      }
-      return;
-    }
-    if (personalizationAction === 'cancel') {
-      personalizationResetConfirmations.cancel(replyJid, remoteJid);
-      await sock.sendMessage(replyJid, { text: 'Personalization clear cancelled. Nothing was changed.' });
-      return;
-    }
-
     if (!privateText) return;
     const privateNewsContext = await getLiveNewsContext(privateText);
     if (privateNewsContext) privateText = `${privateText}\n\n${privateNewsContext}`;
