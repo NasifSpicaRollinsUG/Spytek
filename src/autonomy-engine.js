@@ -37,7 +37,9 @@ export function normalizeAutonomySettings(value = {}) {
     scope: 'all_authorized',
     // A legacy true flag is not authorisation. Publishing requires a separate
     // one-time owner approval and a current, fully resolved WhatsApp audience.
-    statusAutoPublish: source.statusAutoPublish === true && source.statusPublisherAuthorized === true,
+    statusAutoPublish: source.statusAutoPublish === true
+      && source.statusPublisherAuthorized === true
+      && Number(source.statusPublisherApprovalVersion) >= 1,
     statusPublisherAuthorized: source.statusPublisherAuthorized === true,
     statusPublisherApprovalVersion: Math.max(0, Math.floor(Number(source.statusPublisherApprovalVersion) || 0)),
     // Legacy readiness was process-local and could become stale after a restart.
