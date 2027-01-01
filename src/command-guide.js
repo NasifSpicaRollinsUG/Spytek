@@ -91,10 +91,12 @@ Insults have two reminder occurrences before formal warnings. Actual deletion/re
 !start <group name> / !stop <group name> — set one group.
 !features — feature overview.
 !autostatus on|off|status|preview|now|history — automatic WhatsApp Status publishing, current audience sync and publishing history.
-!ai status — show AI route.
-!ai auto — Groq first, Gemini backup (optional OpenRouter last).
-!ai groq / !ai gemini — select provider.
-!signature status|on|off — response signatures.
+!ai status — show current AI route.
+!ai auto — Groq → Gemini → OpenRouter → Cloudflare fallback.
+!ai groq — force Groq only.
+!ai gemini — force Gemini only.
+!ai cloudflare — force Cloudflare Workers AI only for testing.
+!signature status|on|off — response signatures (Groq .., Gemini ..., Cloudflare ....).
 !groups — list groups.
 !group <name> — per-group controls.
 !groupinfo <name> — group details.
