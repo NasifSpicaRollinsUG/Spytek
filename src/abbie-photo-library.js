@@ -44,7 +44,7 @@ export async function registerAbbiePhoto({ bytes, mimeType, category = 'gallery'
   return { saved: true, id, category, sha256, byteLength: data.length };
 }
 
-export async function getAbbieMasterPhoto() {
+function verifyPhoto(photo) {\n  if (!photo) return null;\n  const actual = createHash('sha256').update(photo.bytes).digest('hex');\n  if (actual !== photo.sha256) throw new Error('Stored Abbie photo checksum mismatch; refusing to send altered image bytes.');\n  return photo;\n}\n\nexport async function getAbbieMasterPhoto() {
   const db = await database();
   const result = await db.query("SELECT id, mime_type AS \"mimeType\", image_bytes AS bytes, sha256, byte_length AS \"byteLength\" FROM public.spi_tech_abbie_photos WHERE category = 'master' ORDER BY created_at ASC LIMIT 1");
   return result.rows[0] || null;
@@ -65,6 +65,6 @@ export async function removeAbbieGalleryPhoto(id) {
 export async function getAbbiePhotoForSelfPost() {
   const db = await database();
   const gallery = await db.query("SELECT id, mime_type AS \"mimeType\", image_bytes AS bytes, sha256, byte_length AS \"byteLength\" FROM public.spi_tech_abbie_photos WHERE category = 'gallery' ORDER BY random() LIMIT 1");
-  if (gallery.rows[0]) return gallery.rows[0];
+  if (gallery.rows[0]) return verifyPhoto(gallery.rows[0]);
   return getAbbieMasterPhoto();
 }
