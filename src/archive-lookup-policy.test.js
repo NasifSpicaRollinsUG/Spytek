@@ -71,3 +71,11 @@ test('historical fallback refuses to invent an answer when the archive has no qu
   const archive = '[1 Jan 2027, 20:28:00] Spi_tech: That is an interesting topic.';
   assert.equal(buildHistoricalArchiveFallback('What did I tell you my favorite wrestler?', archive), null);
 });
+
+test('historical fallback does not turn a negative answer into a favourite', () => {
+  const archive = [
+    '[1 Jan 2027; direction: outgoing] Spi_tech: Who is your favorite wrestler?',
+    '[1 Jan 2027; direction: incoming] Nasif: I do not have a favourite wrestler.'
+  ].join('\\n');
+  assert.equal(buildHistoricalArchiveFallback('What did I tell you my favorite wrestler?', archive), null);
+});
