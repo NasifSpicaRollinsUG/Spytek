@@ -536,9 +536,9 @@ async function requestGeminiModel(model, apiKey, payload, attempts = 2, { prompt
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     let retryAfterMs = null;
+    let promptCharacters = estimateAIRequestCharacters(safePayload);
     console.info(`Spi_tech Gemini model attempt: model=${model}, attempt=${attempt}/${attempts}.`);
     try {
-      const promptCharacters = estimateAIRequestCharacters(safePayload);
       if (!(await reserveAIProviderRequest('gemini', promptCharacters))) {
         return { answer: null, retryable: false };
       }
@@ -592,7 +592,7 @@ async function requestGeminiModel(model, apiKey, payload, attempts = 2, { prompt
 
       if (!retryable) return { answer: null, retryable: false };
     } catch (error) {
-      if (typeof promptCharacters === 'number') await recordAIProviderOutcome('gemini', false, promptCharacters);
+      await recordAIProviderOutcome('gemini', false, promptCharacters);
       console.error(
         `Spi_tech Gemini request failed: model=${model}, attempt=${attempt}.`,
         error.message
@@ -722,8 +722,8 @@ async function requestOpenAICompatible({ provider, apiKey, model, endpoint, payl
   // Retry one transient failure. Honor provider Retry-After/reset hints so a
   // TPM-limited request waits for capacity before falling back to another provider.
   for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let promptCharacters = estimateAIRequestCharacters(safePayload);
     try {
-      const promptCharacters = estimateAIRequestCharacters(safePayload);
       if (!(await reserveAIProviderRequest(provider, promptCharacters))) return null;
       console.info(`Spi_tech ${provider}: sending request; model=${model}, messages=${messages.length}, attempt=${attempt}/2.`);
       const response = await fetch(endpoint, {
@@ -781,7 +781,7 @@ async function requestOpenAICompatible({ provider, apiKey, model, endpoint, payl
       console.info(`Spi_tech ${provider}: response received successfully.`);
       return answer;
     } catch (error) {
-      if (typeof promptCharacters === 'number') await recordAIProviderOutcome(provider, false, promptCharacters);
+      await recordAIProviderOutcome(provider, false, promptCharacters);
       if (attempt < 2) {
         const delayMs = getRetryDelayMs(attempt);
         console.warn(`Spi_tech ${provider} request failed temporarily; retrying once after ${delayMs}ms: ${error.message}`);
