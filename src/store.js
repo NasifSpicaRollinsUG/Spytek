@@ -896,7 +896,7 @@ export async function reserveAIUsageRequest({ dayKey, category = 'conversation',
   let allowed = true;
   await updateBotSettings((current) => {
     const usage = current.aiUsageLedger && typeof current.aiUsageLedger === 'object' ? current.aiUsageLedger : {};
-    const key = day + ':' + safeCategory + ':all';
+    const key = day + ':' + (isBackground ? 'background_total' : safeCategory) + ':all';
     const used = Math.max(0, Number(usage[key]?.requests) || 0);
     if (isBackground && used >= limit) { allowed = false; return current; }
     const providerKey = day + ':' + safeCategory + ':' + safeProvider;
